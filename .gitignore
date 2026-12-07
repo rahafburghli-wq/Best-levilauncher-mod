@@ -1,0 +1,7 @@
+build/
+build-*/
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
