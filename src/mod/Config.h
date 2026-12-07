@@ -4,7 +4,7 @@
 
 #include <pl/Config.hpp>
 
-namespace levipack {
+namespace ultraframgen {
 
 struct ModConfig {
     int version = 3;
@@ -22,10 +22,10 @@ struct ModConfig {
 nlohmann::json makeDefaultConfigJson();
 nlohmann::json makeConfigSchemaJson();
 
-} // namespace levipack
+} // namespace ultraframgen
 
-template <> struct pl::config::Schema<levipack::ModConfig> {
-    static constexpr std::string_view title = "LeviPack Frame Generation";
+template <> struct pl::config::Schema<ultraframgen::ModConfig> {
+    static constexpr std::string_view title = "UltraFramGen Frame Generation";
     static constexpr std::string_view description =
         "Vulkan optical-flow interpolation. Eight-times is a ceiling, not a guaranteed frame rate.";
 

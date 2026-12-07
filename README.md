@@ -1,37 +1,45 @@
-# LeviPack Frame Generation
+# UltraFramGen — Android Frame Generation
 
-An Android-native LeviLauncher mod for Minecraft Bedrock 1.26.66 (ARM64). It embeds an optical-flow frame interpolation pipeline in the Preloader-loaded mod. It does not patch or repackage Minecraft.
+UltraFramGen is an ARM64 Android native mod for LeviLauncher. It adds a frame-generation module with automatic device profiling, adaptive GPU workload control, thermal protection, and selectable 2x–8x output ceilings.
+
+## Minecraft compatibility
+
+The package manifest declares both the exact target `1.26.66` and the `1.26.*` version family. This allows the launcher to recognize 1.26.66 and matching 1.26 patch builds. It does not by itself guarantee that the frame-generation pipeline is supported by every GPU or Minecraft build.
+
+## Package identity
+
+The installed mod ID and package folder are `ultraframgen`, its display name is **UltraFramGen**, and its native library is `libultraframgen.so`. The output file still uses the **.levipack** extension because that is LeviLauncher's Android native-mod import format.
 
 ## Frame Generation
 
 The Mod Menu contains a **Frame Generation** module. It can request output multipliers from 2x through 8x. The implementation uses WFG's Vulkan compute optical-flow engine to estimate motion between rendered frames, then presents generated frames through a separate Android SurfaceControl layer with display-vsync pacing.
 
-**8x is a maximum request, not a promise of 8x FPS.** The pipeline can only present as many frames as the display refresh rate permits. For a 120 Hz display, for example, an 8x multiplier is only mathematically possible when the source game is running at about 15 FPS; at 30 source FPS the refresh limit is about 4x, and at 60 source FPS it is about 2x. Optical flow also costs GPU time, so adaptive quality can lower the flow resolution and generated-frame count when the GPU is busy.
+**8x is a maximum request, not a promise of 8x FPS.** The pipeline can only present as many frames as the display refresh rate permits. Optical flow also costs GPU time, so adaptive quality can lower the flow resolution and generated-frame count when the GPU is busy.
 
-## Device and compatibility warning
+## Auto Optimize and device support
 
-This is a rootless port of the open-source MyFG capture/interpolation pipeline into LeviLauncher Preloader. The upstream project explicitly reports that it is work in progress and has only been tested on Qualcomm Snapdragon devices. The Redmi Note 14 4G uses a MediaTek Helio G99-Ultra with Mali-G57 MC2 graphics, so successful compilation does **not** prove that frame capture, Vulkan import, or overlay presentation will work correctly on this phone. Runtime validation on the actual device is still required.
+Auto Optimize detects Android manufacturer/model, SoC and graphics properties, RAM, and CPU core count. It selects a conservative starting profile, then uses GPU timing and thermal feedback to adjust the workload. Manual multiplier settings remain available from 2x to 8x.
 
-The initial profile is conservative: 128-pixel optical-flow working side, adaptive quality enabled, 30% GPU budget, thermal protection enabled, and HDR disabled. The module is off by default. Turn it on in LeviLauncher Mod Menu only after importing the pack. Disable it immediately if Minecraft stutters, crashes, shows a black overlay, or the phone becomes unusually hot.
+Important: the underlying MyFG capture/interpolation code is work in progress and its upstream project reports testing on Qualcomm Snapdragon devices. A successful ARM64 build does **not** prove that frame capture, Vulkan import, or overlay presentation works on every MediaTek/Mali phone. Runtime testing on the target device is still required. Disable Frame Generation immediately if the game stutters, crashes, shows a black overlay, or the phone becomes unusually hot.
 
 Minimum Android API for the SurfaceControl output layer: 29. Target ABI: arm64-v8a. No root or Zygisk installer is used; Preloader loads the native mod in the Minecraft process.
 
 ## Build with GitHub Actions
 
-Every push to main triggers **Build LeviPack (Android ARM64)**. It can also be started manually from the repository's Actions tab. The build downloads pinned source revisions for Preloader, MyFG, WFG and Dobby, compiles the Vulkan shaders and native libraries, then packages:
+Every push to main triggers **Build UltraFramGen (Android ARM64)**. It can also be started manually from the repository's Actions tab. The build downloads pinned source revisions for Preloader, MyFG, WFG and Dobby, compiles the Vulkan shaders and native libraries, and packages:
 
-- levipack/manifest.json
-- levipack/liblevipack.so
-- levipack/config/config.json
-- levipack/config/config.schema.json
+- `ultraframgen/manifest.json`
+- `ultraframgen/libultraframgen.so`
+- `ultraframgen/config/config.json`
+- `ultraframgen/config/config.schema.json`
 
-The artifact name is **LeviPack-arm64-1.26.66**.
+The artifact is named **UltraFramGen-arm64-1.26.66** and contains an importable `.levipack` file.
 
 ## Install
 
-1. Open the successful GitHub Actions run in this repository.
-2. Download its LeviPack-arm64-1.26.66 artifact.
-3. Import the .levipack file in LeviLauncher for your Minecraft 1.26.66 instance.
+1. Download the successful GitHub Actions artifact named **UltraFramGen-arm64-1.26.66**.
+2. Extract the `.levipack` file from the artifact ZIP.
+3. Import that `.levipack` file in LeviLauncher for your Minecraft 1.26.66 instance.
 4. Launch Minecraft, open Mod Menu, and enable **Frame Generation**.
 5. Start with 2x or 3x first. Increase the multiplier only if the game remains stable and the GPU/thermal governor does not reduce it.
 
@@ -41,4 +49,4 @@ The frame-generation port incorporates source from https://github.com/teldommm/M
 
 The optical-flow core WFG is MIT-licensed. Inline hooking uses Dobby under Apache-2.0. License texts are included under third_party/licenses/. The project is distributed with the corresponding source/build integration and retains the upstream licenses and notices.
 
-The Android Preloader interfaces are from https://github.com/LiteLDev/preloader-android, pinned to the revision used by the LeviLauncher Android source project.
+The Android Preloader interfaces are from https://github.com/LiteLDev/preloader-android, pinned to the same revision bundled by the current official Android LeviLauncher source project.

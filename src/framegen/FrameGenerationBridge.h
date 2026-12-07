@@ -2,7 +2,7 @@
 
 #include <string>
 
-namespace levipack::framegen {
+namespace ultraframgen::framegen {
 
 // Detect the Android device and apply a bounded profile to the embedded
 // Vulkan optical-flow pipeline. In Auto Optimize mode the selected multiplier
@@ -16,4 +16,4 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize);
 // process is alive so toggling the module does not patch the same functions twice.
 void setEnabled(bool enabled);
 
-} // namespace levipack::framegen
+} // namespace ultraframgen::framegen

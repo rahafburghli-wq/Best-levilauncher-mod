@@ -1,18 +1,18 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(levipack_android LANGUAGES C CXX)
+project(ultraframgen_android LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-set(MOD_ID "levipack" CACHE STRING "LeviLauncher mod package directory name")
-set(MOD_NAME "LeviPack" CACHE STRING "LeviLauncher mod display name")
+set(MOD_ID "ultraframgen" CACHE STRING "LeviLauncher mod package directory name")
+set(MOD_NAME "UltraFramGen" CACHE STRING "LeviLauncher mod display name")
 set(MOD_AUTHOR "rahafburghli-wq" CACHE STRING "LeviLauncher mod author")
 set(MOD_VERSION "0.2.0" CACHE STRING "LeviLauncher mod version")
-set(MOD_LIBRARY_NAME "levipack" CACHE STRING "Native library name without lib prefix or .so suffix")
-set(MOD_MINECRAFT_VERSIONS "[\"1.26.66\"]" CACHE STRING "Raw JSON array for manifest minecraft_versions")
+set(MOD_LIBRARY_NAME "ultraframgen" CACHE STRING "Native library name without lib prefix or .so suffix")
+set(MOD_MINECRAFT_VERSIONS "[\"1.26.66\", \"1.26.*\"]" CACHE STRING "Raw JSON array for manifest minecraft_versions")
 set(MOD_ICON "" CACHE STRING "Optional package-relative icon path")
 
 include(FetchContent)
@@ -58,31 +58,31 @@ FetchContent_MakeAvailable(nlohmann_json boost_pfr magic_enum fmt)
 
 if(NOT ANDROID)
     set(LEVI_GENERATED_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated-config")
-    add_executable(levi_config_generator
+    add_executable(ultraframgen_config_generator
         src/config_generator.cpp
         src/mod/Config.cpp
     )
-    target_include_directories(levi_config_generator PRIVATE
+    target_include_directories(ultraframgen_config_generator PRIVATE
         src
         "${LEVI_PRELOADER_INCLUDE_DIR}"
     )
-    target_compile_definitions(levi_config_generator PRIVATE PL_CONFIG_NO_RUNTIME)
-    target_link_libraries(levi_config_generator PRIVATE
+    target_compile_definitions(ultraframgen_config_generator PRIVATE PL_CONFIG_NO_RUNTIME)
+    target_link_libraries(ultraframgen_config_generator PRIVATE
         nlohmann_json::nlohmann_json
         Boost::pfr
         magic_enum::magic_enum
     )
-    add_custom_target(levi_generate_config
-        COMMAND levi_config_generator "${LEVI_GENERATED_CONFIG_DIR}"
-        DEPENDS levi_config_generator
-        COMMENT "Generating LeviPack config files"
+    add_custom_target(ultraframgen_generate_config
+        COMMAND ultraframgen_config_generator "${LEVI_GENERATED_CONFIG_DIR}"
+        DEPENDS ultraframgen_config_generator
+        COMMENT "Generating UltraFramGen config files"
         VERBATIM
     )
     return()
 endif()
 
 if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
-    message(FATAL_ERROR "LeviPack currently builds only for arm64-v8a; got: ${CMAKE_ANDROID_ARCH_ABI}")
+    message(FATAL_ERROR "UltraFramGen currently builds only for arm64-v8a; got: ${CMAKE_ANDROID_ARCH_ABI}")
 endif()
 
 if(NOT DEFINED LEVI_PACKAGE_CONFIG_DIR)
@@ -107,7 +107,7 @@ set(MYFG_SOURCE_DIR "${myfg_upstream_SOURCE_DIR}")
 # behind the one-second thermal/statistics timer, so turning Frame Generation
 # off clears queued generated frames and hides the overlay promptly.
 file(READ "${MYFG_SOURCE_DIR}/src/pipeline.cpp" _myfg_pipeline_source)
-string(FIND "${_myfg_pipeline_source}" "LeviPack: handle enable switches on every housekeeping pass" _myfg_disable_patch_marker)
+string(FIND "${_myfg_pipeline_source}" "UltraFramGen: handle enable switches on every housekeeping pass" _myfg_disable_patch_marker)
 if(_myfg_disable_patch_marker EQUAL -1)
     set(_myfg_old_gate [=[
         if (n - last_check_ < 1000000000LL) return;
@@ -119,7 +119,7 @@ if(_myfg_disable_patch_marker EQUAL -1)
         const bool en = g_cfg.enable != 0;
 ]=])
     set(_myfg_new_gate [=[
-        // LeviPack: handle enable switches on every housekeeping pass.
+        // UltraFramGen: handle enable switches on every housekeeping pass.
         if (!g_cfg.pacing && pace_guard_ns_.load(std::memory_order_relaxed) != 0)
             pace_guard_ns_.store(0, std::memory_order_relaxed);
         const bool en = g_cfg.enable != 0;
@@ -282,7 +282,7 @@ if(NOT CMAKE_STRIP)
 endif()
 add_custom_command(TARGET ${MOD_LIBRARY_NAME} POST_BUILD
     COMMAND "${CMAKE_STRIP}" --strip-unneeded "$<TARGET_FILE:${MOD_LIBRARY_NAME}>"
-    COMMENT "Stripping LeviPack native library"
+    COMMENT "Stripping UltraFramGen native library"
     VERBATIM
 )
 
@@ -291,9 +291,9 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/manifest.json.in"
 
 set(LEVI_PACKAGE_ROOT "${CMAKE_CURRENT_BINARY_DIR}/package")
 set(LEVI_PACKAGE_MOD_DIR "${LEVI_PACKAGE_ROOT}/${MOD_ID}")
-set(LEVI_PACKAGE_FILE "${CMAKE_CURRENT_BINARY_DIR}/${MOD_ID}-${MOD_VERSION}-${CMAKE_ANDROID_ARCH_ABI}.levipack")
+set(LEVI_PACKAGE_FILE "${CMAKE_CURRENT_BINARY_DIR}/${MOD_ID}-${MOD_VERSION}-${CMAKE_ANDROID_ARCH_ABI}.ultraframgen")
 
-add_custom_target(levi_package
+add_custom_target(ultraframgen_package
     COMMAND "${CMAKE_COMMAND}" -E rm -rf "${LEVI_PACKAGE_ROOT}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${LEVI_PACKAGE_MOD_DIR}"
     COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${MOD_LIBRARY_NAME}>" "${LEVI_PACKAGE_MOD_DIR}/lib${MOD_LIBRARY_NAME}.so"
@@ -302,6 +302,6 @@ add_custom_target(levi_package
     COMMAND "${CMAKE_COMMAND}" -E chdir "${LEVI_PACKAGE_ROOT}" "${CMAKE_COMMAND}" -E tar "cf" "${LEVI_PACKAGE_FILE}" --format=zip "${MOD_ID}"
     WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
     DEPENDS ${MOD_LIBRARY_NAME}
-    COMMENT "Packaging LeviPack for LeviLauncher Android"
+    COMMENT "Packaging UltraFramGen for LeviLauncher Android"
     VERBATIM
 )

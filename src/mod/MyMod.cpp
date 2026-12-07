@@ -12,10 +12,10 @@
 #include <pl/ModMenu.hpp>
 #include <pl/ModMenuConfig.hpp>
 
-namespace levipack {
+namespace ultraframgen {
 namespace {
 
-constexpr std::string_view kFrameGenerationModuleId = "levipack.frame_generation";
+constexpr std::string_view kFrameGenerationModuleId = "ultraframgen.frame_generation";
 
 int parseInt(std::string_view value, int fallback) {
     std::string text(value);
@@ -98,31 +98,31 @@ bool registerFrameGenerationConfigSchema(const ModConfig &config, const std::str
 
 } // namespace
 
-LeviPackMod &LeviPackMod::instance() {
-    static LeviPackMod mod;
+UltraFramGenMod &UltraFramGenMod::instance() {
+    static UltraFramGenMod mod;
     return mod;
 }
 
-LeviPackMod::LeviPackMod() : mSelf(*ll::mod::NativeMod::current()) {}
+UltraFramGenMod::UltraFramGenMod() : mSelf(*ll::mod::NativeMod::current()) {}
 
-bool LeviPackMod::load() {
+bool UltraFramGenMod::load() {
     auto &self = getSelf();
     std::error_code ec;
     std::filesystem::create_directories(self.getDataDir(), ec);
     if (ec) {
-        self.getLogger().error("Cannot create LeviPack data directory: {}", ec.message());
+        self.getLogger().error("Cannot create UltraFramGen data directory: {}", ec.message());
         return false;
     }
     std::filesystem::create_directories(self.getConfigDir(), ec);
     if (ec) {
-        self.getLogger().error("Cannot create LeviPack config directory: {}", ec.message());
+        self.getLogger().error("Cannot create UltraFramGen config directory: {}", ec.message());
         return false;
     }
 
     std::lock_guard lock(mConfigMutex);
     mConfigFile.emplace();
     if (!mConfigFile->load()) {
-        self.getLogger().error("Could not load LeviPack settings");
+        self.getLogger().error("Could not load UltraFramGen settings");
         mConfigFile.reset();
         return false;
     }
@@ -131,14 +131,14 @@ bool LeviPackMod::load() {
     normalizeConfig(mConfig);
     mConfigFile->value() = mConfig;
     if (!mConfigFile->save()) {
-        self.getLogger().warn("Could not persist normalized LeviPack settings");
+        self.getLogger().warn("Could not persist normalized UltraFramGen settings");
     }
 
-    self.getLogger().info("LeviPack Frame Generation settings loaded");
+    self.getLogger().info("UltraFramGen Frame Generation settings loaded");
     return true;
 }
 
-bool LeviPackMod::enable() {
+bool UltraFramGenMod::enable() {
     auto &self = getSelf();
 
     // Remove the launcher-provided floating shortcut from the middle of the screen.
@@ -183,39 +183,39 @@ bool LeviPackMod::enable() {
         framegen::setEnabled(false);
     }
 
-    self.getLogger().info("LeviPack enabled; Frame Generation is {}", snapshot.frameGenerationEnabled ? "on" : "off");
+    self.getLogger().info("UltraFramGen enabled; Frame Generation is {}", snapshot.frameGenerationEnabled ? "on" : "off");
     return true;
 }
 
-bool LeviPackMod::disable() {
+bool UltraFramGenMod::disable() {
     framegen::setEnabled(false);
     unregisterMenuModule();
     pl::modmenu::setFloatingMenuButtonVisible(true);
-    getSelf().getLogger().info("LeviPack disabled");
+    getSelf().getLogger().info("UltraFramGen disabled");
     return true;
 }
 
-bool LeviPackMod::unload() {
+bool UltraFramGenMod::unload() {
     framegen::setEnabled(false);
     unregisterMenuModule();
     pl::modmenu::setFloatingMenuButtonVisible(true);
 
     std::lock_guard lock(mConfigMutex);
     mConfigFile.reset();
-    getSelf().getLogger().info("LeviPack unloaded");
+    getSelf().getLogger().info("UltraFramGen unloaded");
     return true;
 }
 
-void LeviPackMod::onFrameGenerationToggle(std::string_view moduleId, bool enabled) {
+void UltraFramGenMod::onFrameGenerationToggle(std::string_view moduleId, bool enabled) {
     instance().handleFrameGenerationToggle(moduleId, enabled);
 }
 
-void LeviPackMod::onConfigChanged(std::string_view moduleId, std::string_view key,
+void UltraFramGenMod::onConfigChanged(std::string_view moduleId, std::string_view key,
                                   std::string_view value) {
     instance().handleConfigChanged(moduleId, key, value);
 }
 
-void LeviPackMod::handleFrameGenerationToggle(std::string_view moduleId, bool enabled) {
+void UltraFramGenMod::handleFrameGenerationToggle(std::string_view moduleId, bool enabled) {
     if (moduleId != kFrameGenerationModuleId)
         return;
 
@@ -232,7 +232,7 @@ void LeviPackMod::handleFrameGenerationToggle(std::string_view moduleId, bool en
     getSelf().getLogger().info("Frame Generation {}", enabled ? "enabled" : "paused");
 }
 
-void LeviPackMod::handleConfigChanged(std::string_view moduleId, std::string_view key,
+void UltraFramGenMod::handleConfigChanged(std::string_view moduleId, std::string_view key,
                                       std::string_view value) {
     if (moduleId != kFrameGenerationModuleId || key.empty())
         return;
@@ -266,7 +266,7 @@ void LeviPackMod::handleConfigChanged(std::string_view moduleId, std::string_vie
         snapshot, framegen::deviceProfileSummary(snapshot.multiplier, snapshot.autoOptimize));
 }
 
-void LeviPackMod::applyFrameGenerationConfig() {
+void UltraFramGenMod::applyFrameGenerationConfig() {
     ModConfig snapshot;
     {
         std::lock_guard lock(mConfigMutex);
@@ -275,21 +275,21 @@ void LeviPackMod::applyFrameGenerationConfig() {
     framegen::configure(snapshot.multiplier, snapshot.autoOptimize);
 }
 
-bool LeviPackMod::saveConfigLocked() {
+bool UltraFramGenMod::saveConfigLocked() {
     if (!mConfigFile)
         return false;
     const bool saved = mConfigFile->save();
     if (!saved) {
-        getSelf().getLogger().warn("Could not save LeviPack settings");
+        getSelf().getLogger().warn("Could not save UltraFramGen settings");
     }
     return saved;
 }
 
-void LeviPackMod::unregisterMenuModule() {
+void UltraFramGenMod::unregisterMenuModule() {
     if (mModuleRegistered) {
         pl::modmenu::unregisterModule(kFrameGenerationModuleId);
         mModuleRegistered = false;
     }
 }
 
-} // namespace levipack
+} // namespace ultraframgen

@@ -8,12 +8,12 @@
 
 #include <pl/Mod.hpp>
 
-namespace levipack {
+namespace ultraframgen {
 
-class LeviPackMod {
+class UltraFramGenMod {
 public:
-    static LeviPackMod &instance();
-    LeviPackMod();
+    static UltraFramGenMod &instance();
+    UltraFramGenMod();
 
     [[nodiscard]] ll::mod::NativeMod &getSelf() const { return mSelf; }
 
@@ -40,4 +40,4 @@ private:
     void unregisterMenuModule();
 };
 
-} // namespace levipack
+} // namespace ultraframgen

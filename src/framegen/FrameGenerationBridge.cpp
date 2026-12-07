@@ -188,14 +188,14 @@ void startPipelineOnce() {
 namespace myfg {
 
 // Upstream MyFG uses this to distinguish Chromium GPU helper processes.
-// LeviPack runs in the Minecraft app process only.
+// UltraFramGen runs in the Minecraft app process only.
 bool auxProcess() {
     return false;
 }
 
 } // namespace myfg
 
-namespace levipack::framegen {
+namespace ultraframgen::framegen {
 
 void configure(int requestedMultiplier, bool autoOptimize) {
     const DeviceProfile& profile = deviceProfile();
@@ -288,4 +288,4 @@ void setEnabled(bool enabled) {
     }
 }
 
-} // namespace levipack::framegen
+} // namespace ultraframgen::framegen

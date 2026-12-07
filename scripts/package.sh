@@ -3,7 +3,7 @@ set -euo pipefail
 
 ABI="${1:-arm64-v8a}"
 if [[ "$ABI" != "arm64-v8a" ]]; then
-  echo "This LeviPack build currently supports arm64-v8a only." >&2
+  echo "This UltraFramGen build currently supports arm64-v8a only." >&2
   exit 2
 fi
 
@@ -26,7 +26,7 @@ CONFIG_BUILD="$ROOT/build-config"
 ANDROID_BUILD="$ROOT/build-$ABI"
 
 cmake -S "$ROOT" -B "$CONFIG_BUILD" -G Ninja
-cmake --build "$CONFIG_BUILD" --target levi_generate_config --parallel 2
+cmake --build "$CONFIG_BUILD" --target ultraframgen_generate_config --parallel 2
 
 cmake -S "$ROOT" -B "$ANDROID_BUILD" -G Ninja \
   "-DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN" \
@@ -35,4 +35,4 @@ cmake -S "$ROOT" -B "$ANDROID_BUILD" -G Ninja \
   "-DANDROID_STL=c++_shared" \
   "-DLEVI_PACKAGE_CONFIG_DIR=$CONFIG_BUILD/generated-config"
 
-cmake --build "$ANDROID_BUILD" --target levi_package --parallel 2
+cmake --build "$ANDROID_BUILD" --target ultraframgen_package --parallel 2

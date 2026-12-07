@@ -1,4 +1,4 @@
-name: Build LeviPack (Android ARM64)
+name: Build UltraFramGen (Android ARM64)
 
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
           sudo apt-get install -y ninja-build
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: Build ARM64 LeviPack
+      - name: Build ARM64 UltraFramGen
         shell: bash
         run: |
           chmod +x ./scripts/package.sh
@@ -43,15 +43,17 @@ jobs:
           set -euo pipefail
           PACKAGE="$(find build-arm64-v8a -maxdepth 1 -type f -name '*.levipack' -print -quit)"
           test -n "$PACKAGE"
-          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/manifest.json'
-          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/liblevipack.so'
-          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/config/config.json'
-          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/config/config.schema.json'
+          unzip -Z1 "$PACKAGE" | grep -Fx 'ultraframgen/manifest.json'
+          unzip -Z1 "$PACKAGE" | grep -Fx 'ultraframgen/libultraframgen.so'
+          unzip -Z1 "$PACKAGE" | grep -Fx 'ultraframgen/config/config.json'
+          unzip -Z1 "$PACKAGE" | grep -Fx 'ultraframgen/config/config.schema.json'
+          unzip -p "$PACKAGE" ultraframgen/manifest.json > manifest-check.json
+          python3 -c 'import json; m=json.load(open("manifest-check.json")); assert m["name"] == "UltraFramGen"; assert "1.26.66" in m["minecraft_versions"] and "1.26.*" in m["minecraft_versions"]; assert m["entry"] == "libultraframgen.so"'
 
-      - name: Upload ARM64 LeviPack
+      - name: Upload ARM64 UltraFramGen
         uses: actions/upload-artifact@v4
         with:
-          name: LeviPack-arm64-1.26.66
+          name: UltraFramGen-arm64-1.26.66
           path: build-arm64-v8a/*.levipack
           if-no-files-found: error
           retention-days: 14
