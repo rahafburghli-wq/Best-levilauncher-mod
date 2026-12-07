@@ -303,10 +303,7 @@ bool startPipelineOnce() {
     LOGI("Frame Generation: hooks starting; multiplier=x%d, max-generated=%d, flow=%d, adaptive=%d, budget=%d%%",
          g_cfg.multiplier, g_cfg.max_gen, g_cfg.flow_side, g_cfg.adaptive, g_cfg.gpu_budget);
 
-    const bool installSurfaceControlSource =
-        !profile.maliG57Candidate && g_cfg.hook_delay_ms <= 0;
-
-    std::thread([generation, installSurfaceControlSource] {
+    std::thread([generation] {
         std::this_thread::sleep_for(
             std::chrono::milliseconds(50 + g_cfg.hook_delay_ms));
 
@@ -324,10 +321,6 @@ bool startPipelineOnce() {
                     return;
                 }
 
-                if (installSurfaceControlSource && !capture::scArmed() &&
-                    capture::installSc()) {
-                    LOGD("SurfaceControl source hooks installed");
-                }
                 installed = hooks::tryInstall();
                 if (installed && generation == g_startGeneration) {
                     g_captureHooksReady = true;
