@@ -244,6 +244,27 @@ if(NOT EXISTS "${LEVI_PACKAGE_CONFIG_JSON}" OR NOT EXISTS "${LEVI_PACKAGE_CONFIG
     message(FATAL_ERROR "Generated config.json and config.schema.json are required in ${LEVI_PACKAGE_CONFIG_DIR}")
 endif()
 
+# The experimental Mali profile intentionally skips SurfaceControl-source hooks.
+# Keep the rest of the upstream capture setup unchanged.
+file(READ "${MYFG_SOURCE_DIR}/src/hooks.cpp" _myfg_hooks_source)
+string(FIND "${_myfg_hooks_source}" "UltraFramGen: skip SurfaceControl hooks when disabled" _myfg_sc_patch_marker)
+if(_myfg_sc_patch_marker EQUAL -1)
+    set(_myfg_old_sc_install [=[
+    if (!g_sc) g_sc = capture::installSc();
+]=])
+    set(_myfg_new_sc_install [=[
+    // UltraFramGen: skip SurfaceControl hooks when disabled by the Mali-safe profile.
+    if (g_cfg.hook_sc == 0) g_sc = true;
+    else if (!g_sc) g_sc = capture::installSc();
+]=])
+    string(FIND "${_myfg_hooks_source}" "${_myfg_old_sc_install}" _myfg_sc_old_pos)
+    if(_myfg_sc_old_pos EQUAL -1)
+        message(FATAL_ERROR "Could not apply the conservative SurfaceControl-hook gate to MyFG hooks.cpp")
+    endif()
+    string(REPLACE "${_myfg_old_sc_install}" "${_myfg_new_sc_install}" _myfg_hooks_source "${_myfg_hooks_source}")
+    file(WRITE "${MYFG_SOURCE_DIR}/src/hooks.cpp" "${_myfg_hooks_source}")
+endif()
+
 if(NOT TARGET preloader)
     add_subdirectory("${preloader_android_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_preloader_android")
 endif()

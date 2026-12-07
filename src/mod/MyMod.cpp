@@ -129,12 +129,12 @@ bool UltraFramGenMod::load() {
 
     mConfig = mConfigFile->value();
     normalizeConfig(mConfig);
-    if (!framegen::isSupportedDevice()) {
+    if (!framegen::isDeviceCandidate()) {
         // A previous install may have persisted Frame Generation as enabled.
         // Clear it before module registration so old settings cannot start
         // unsupported render hooks during world entry.
         mConfig.frameGenerationEnabled = false;
-        self.getLogger().warn("Frame Generation forced off: this device's GPU/SoC is not in the upstream-tested Qualcomm/Adreno set");
+        self.getLogger().warn("Frame Generation forced off: no Qualcomm/Adreno or experimental Mali-G57 backend was detected");
     }
     mConfigFile->value() = mConfig;
     if (!mConfigFile->save()) {
@@ -157,14 +157,14 @@ bool UltraFramGenMod::enable() {
         snapshot = mConfig;
     }
 
-    const bool deviceSupported = framegen::isSupportedDevice();
+    const bool deviceCandidate = framegen::isDeviceCandidate();
     const bool registered = pl::modmenu::ModuleBuilder(
         std::string(kFrameGenerationModuleId), "Frame Generation")
         .modId(self.getId())
-        .description(deviceSupported
-            ? "Frame interpolation with automatic phone detection, adaptive GPU workload and thermal protection. Up to 8x can be requested, subject to the display and hardware."
-            : "Disabled for safety on this device. The embedded capture pipeline is only reported as tested on Qualcomm Snapdragon/Adreno; game-render hooks are blocked.")
-        .defaultEnabled(snapshot.frameGenerationEnabled && deviceSupported)
+        .description(deviceCandidate
+            ? "Frame interpolation with automatic device detection. On Mali-G57, Vulkan/WFG/AHardwareBuffer are tested before capture hooks are installed and the first build is limited to 2x."
+            : "No compatible frame-generation backend was detected for this GPU/SoC; renderer hooks will remain disabled.")
+        .defaultEnabled(snapshot.frameGenerationEnabled && deviceCandidate)
         .config("autoOptimize", "Auto Optimize", pl::modmenu::ConfigType::Toggle,
                 snapshot.autoOptimize ? "true" : "false")
         .config("multiplier", "Maximum Multiplier", pl::modmenu::ConfigType::SliderInt,
@@ -184,12 +184,20 @@ bool UltraFramGenMod::enable() {
     }
     applyFrameGenerationConfig();
 
-    if (snapshot.frameGenerationEnabled) {
-        framegen::setEnabled(true);
-    } else {
+    if (snapshot.frameGenerationEnabled && !framegen::setEnabled(true)) {
+        snapshot.frameGenerationEnabled = false;
+        std::lock_guard lock(mConfigMutex);
+        mConfig.frameGenerationEnabled = false;
+        if (mConfigFile) {
+            mConfigFile->value() = mConfig;
+            saveConfigLocked();
+        }
+    } else if (!snapshot.frameGenerationEnabled) {
         framegen::setEnabled(false);
     }
 
+    registerFrameGenerationConfigSchema(
+        snapshot, framegen::deviceProfileSummary(snapshot.multiplier, snapshot.autoOptimize));
     self.getLogger().info("UltraFramGen enabled; Frame Generation is {}", snapshot.frameGenerationEnabled ? "on" : "off");
     return true;
 }
@@ -224,11 +232,12 @@ void UltraFramGenMod::handleFrameGenerationToggle(std::string_view moduleId, boo
     if (moduleId != kFrameGenerationModuleId)
         return;
 
-    if (enabled && !framegen::isSupportedDevice()) {
+    if (!framegen::setEnabled(enabled)) {
         enabled = false;
-        getSelf().getLogger().warn("Frame Generation enable request rejected: unsupported or unverified GPU/SoC; Minecraft rendering hooks remain disabled");
+        getSelf().getLogger().warn("Frame Generation start rejected by the GPU/Vulkan preflight; Minecraft render hooks were not installed");
     }
 
+    ModConfig snapshot;
     {
         std::lock_guard lock(mConfigMutex);
         mConfig.frameGenerationEnabled = enabled;
@@ -236,9 +245,10 @@ void UltraFramGenMod::handleFrameGenerationToggle(std::string_view moduleId, boo
             mConfigFile->value() = mConfig;
             saveConfigLocked();
         }
+        snapshot = mConfig;
     }
-
-    framegen::setEnabled(enabled);
+    registerFrameGenerationConfigSchema(
+        snapshot, framegen::deviceProfileSummary(snapshot.multiplier, snapshot.autoOptimize));
     getSelf().getLogger().info("Frame Generation {}", enabled ? "enabled" : "paused");
 }
 

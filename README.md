@@ -18,9 +18,11 @@ The Mod Menu contains a **Frame Generation** module. It can request output multi
 
 ## Auto Optimize and device support
 
-Auto Optimize detects Android manufacturer/model, SoC and graphics properties, RAM, and CPU core count. It selects a conservative starting profile, then uses GPU timing and thermal feedback to adjust the workload. Manual multiplier settings remain available from 2x to 8x.
+Auto Optimize detects Android manufacturer/model, SoC and graphics properties, RAM, and CPU core count. It selects a conservative starting profile, then uses GPU timing and thermal feedback to adjust the workload. Manual multiplier settings remain available in the menu.
 
-**Safety compatibility gate:** upstream MyFG reports that its frame-capture and overlay pipeline is work in progress and has only been tested on Qualcomm Snapdragon devices. UltraFramGen now fails closed: it installs render hooks only when a Qualcomm/Adreno platform is positively detected. On Mali/MediaTek and unknown GPUs, the module is forced off (including previously saved enable settings), and attempts to turn it on are rejected. This is deliberate to prevent the capture hooks from crashing Minecraft. Frame generation remains unavailable on those devices until a compatible backend is validated.
+**Experimental Mali-G57 path:** the Redmi Note 14 4G / Helio G99-Ultra / Mali-G57 is no longer permanently blocked. When the Frame Generation toggle is enabled, UltraFramGen first tests Vulkan 1.1 initialization, WFG shader/format/pipeline creation, optical-flow image allocation, and Android Hardware Buffer input/output. Only after those checks pass does it install the narrower BufferQueue capture path; EGL swap, Vulkan-present, SurfaceControl-source, BLAST, and queue-priority hooks are disabled for this profile. The initial Mali limit is 2x, 96-pixel flow and a low GPU budget. If any preflight fails, Frame Generation stays off and no Minecraft render hooks are installed.
+
+This is an experimental G57 backend, not a claim that the upstream project has certified the Redmi Note 14. Successful compilation and preflight do not replace gameplay testing on the target phone.
 
 Minimum Android API for the SurfaceControl output layer: 29. Target ABI: arm64-v8a. No root or Zygisk installer is used; Preloader loads the native mod in the Minecraft process.
 

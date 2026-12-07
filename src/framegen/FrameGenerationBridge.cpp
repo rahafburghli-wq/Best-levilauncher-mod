@@ -4,10 +4,14 @@
 #include "config.h"
 #include "capture.h"
 #include "hooks.h"
+#include "vk_ctx.h"
+#include "vkr_dis.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <mutex>
 #include <cctype>
 #include <cstdint>
 #include <initializer_list>
@@ -20,6 +24,9 @@
 namespace {
 
 std::atomic<bool> g_started{false};
+std::mutex g_maliProbeMutex;
+int g_maliProbeState = 0; // 0=not run, 1=passed, -1=failed
+std::string g_maliProbeMessage = "Mali-G57 backend has not been checked yet";
 
 struct DeviceProfile {
     std::string manufacturer;
@@ -36,6 +43,7 @@ struct DeviceProfile {
     std::string tier = "Conservative";
     bool lowPowerGpu = false;
     bool upstreamTestedPlatform = false;
+    bool maliG57Candidate = false;
 };
 
 std::string readProperty(const char* key) {
@@ -92,6 +100,11 @@ DeviceProfile detectDeviceProfile() {
     profile.upstreamTestedPlatform =
         containsAny(gpuAndSoc, {"adreno", "qualcomm", "qcom", "snapdragon"}) &&
         !containsAny(gpuAndSoc, {"mali", "mediatek", "mtk", "helio"});
+    // Redmi Note 14 4G / Helio G99-Ultra / Mali-G57 gets an experimental
+    // path only after a real Vulkan, WFG and AHardwareBuffer preflight.
+    profile.maliG57Candidate =
+        containsAny(gpuAndSoc, {"mali-g57", "mali g57", "mt6789"}) &&
+        !profile.upstreamTestedPlatform;
 
     // Initial profile selection is intentionally conservative. The embedded
     // GPU-time governor then raises quality only after sustained headroom and
@@ -160,11 +173,151 @@ const DeviceProfile& deviceProfile() {
     return profile;
 }
 
-void startPipelineOnce() {
-    if (!deviceProfile().upstreamTestedPlatform) {
-        LOGW("Frame Generation hooks blocked: device is not a detected Qualcomm/Adreno platform");
-        return;
+// Run the optical-flow backend checks before installing hooks into Minecraft.
+// This catches missing Vulkan 1.1 features, unsupported WFG storage formats,
+// and broken Android Hardware Buffer import/output paths while the game is in
+// its menu. No Minecraft renderer functions are patched by this probe.
+bool probeMaliBackend() {
+    std::lock_guard<std::mutex> lock(g_maliProbeMutex);
+    if (g_maliProbeState != 0) return g_maliProbeState == 1;
+
+    const DeviceProfile& profile = deviceProfile();
+    if (!profile.maliG57Candidate) {
+        g_maliProbeState = -1;
+        g_maliProbeMessage = "This device is not an approved Mali-G57 experimental target";
+        return false;
     }
+
+    // Start with the original DIS compute path. The default hybrid estimator
+    // was tuned on Adreno hardware and is not the first choice for Mali G57.
+    setenv("WFG_ENGINE", "dis", 1);
+
+    VkCtx vk;
+    VkrDis* wfg = nullptr;
+    AhbImage outputRing{};
+    AhbImage inputProbe{};
+    AHardwareBuffer* inputAhb = nullptr;
+    std::string failure;
+
+    if (!vk.init()) {
+        failure = "Vulkan 1.1 device, AHB, or foreign-queue setup failed";
+    } else if (!vkr_dis_bind_dispatch(vk.gipa, vk.inst)) {
+        failure = "WFG could not resolve Vulkan entry points";
+    } else if (!(wfg = vkr_dis_create(vk.dev, vk.phys))) {
+        failure = "Mali driver did not pass WFG shader/format/pipeline checks";
+    } else {
+        vkr_dis_configure(wfg, 96, 60, 60.0f);
+        const VkrDisContentRect rect{0, 0, 320, 180};
+        if (!vkr_dis_prepare(wfg, 320, 180, VK_FORMAT_R8G8B8A8_UNORM, rect)) {
+            failure = "WFG could not allocate its optical-flow images for RGBA8";
+        } else {
+            const VkImageUsageFlags ringUsage =
+                VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                VK_IMAGE_USAGE_SAMPLED_BIT;
+            if (!vk.createRingImage(320, 180, ringUsage, &outputRing)) {
+                failure = "Android Hardware Buffer output-ring import failed";
+            } else {
+                AHardwareBuffer_Desc desc{};
+                desc.width = 320;
+                desc.height = 180;
+                desc.layers = 1;
+                desc.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+                desc.usage = AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT |
+                             AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE;
+                if (AHardwareBuffer_allocate(&desc, &inputAhb) != 0 || !inputAhb) {
+                    failure = "Android Hardware Buffer input allocation failed";
+                } else if (!vk.importAhb(inputAhb, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &inputProbe)) {
+                    failure = "Vulkan could not import a sampled game-frame AHardwareBuffer";
+                } else {
+                    vk.destroyImage(&inputProbe);
+                    inputAhb = nullptr; // destroyImage released the imported buffer reference
+                }
+            }
+        }
+    }
+
+    if (vk.dev && vk.f.DeviceWaitIdle) vk.f.DeviceWaitIdle(vk.dev);
+    if (inputProbe.image || inputProbe.ahb) vk.destroyImage(&inputProbe);
+    if (inputAhb) AHardwareBuffer_release(inputAhb);
+    if (outputRing.image || outputRing.ahb) vk.destroyImage(&outputRing);
+    if (wfg) vkr_dis_destroy(wfg);
+    vk.destroy();
+
+    if (!failure.empty()) {
+        g_maliProbeState = -1;
+        g_maliProbeMessage = "Mali-G57 preflight failed: " + failure + ". Frame generation remains off; Minecraft hooks were not installed.";
+        LOGW("%s", g_maliProbeMessage.c_str());
+        return false;
+    }
+
+    g_maliProbeState = 1;
+    g_maliProbeMessage = "Mali-G57 preflight passed: Vulkan/WFG shaders, optical-flow resources, and AHardwareBuffer import/output were verified. Experimental BufferQueue-only capture will be used.";
+    LOGI("%s", g_maliProbeMessage.c_str());
+    return true;
+}
+
+void applyMaliSafeCaptureProfile() {
+    // Capture only through BufferQueue request/attach/queue hooks. Avoid the
+    // private Surface hook, EGL swap hooks, Vulkan present hooks, BLAST hooks,
+    // SurfaceControl-source hooks, and queue-priority requests on this device.
+    g_cfg.hook_surface = 0;
+    g_cfg.hook_egl = 0;
+    g_cfg.hook_anw = 1;
+    g_cfg.hook_swap = 0;
+    g_cfg.hook_present = 0;
+    g_cfg.hook_vk = 0;
+    g_cfg.hook_sc = 0;
+    g_cfg.hook_bbq = 0;
+    g_cfg.elect_blast = 0;
+    g_cfg.queue_prio = 0;
+    g_cfg.max_gen = 1;
+    g_cfg.multiplier = 2;
+    g_cfg.flow_side = 96;
+    g_cfg.adaptive = 1;
+    g_cfg.gpu_budget = 12;
+    g_cfg.hook_delay_ms = 250;
+    g_cfg.hdr = 0;
+}
+
+bool startPipelineOnce() {
+    const DeviceProfile& profile = deviceProfile();
+    if (profile.maliG57Candidate) {
+        if (!probeMaliBackend()) return false;
+        applyMaliSafeCaptureProfile();
+    } else if (!profile.upstreamTestedPlatform) {
+        LOGW("Frame Generation hooks blocked: this device is neither a Qualcomm/Adreno device nor the Mali-G57 experimental target");
+        return false;
+    }
+
+    if (g_started.exchange(true))
+        return true;
+
+    LOGI("Frame Generation: hooks starting; multiplier=x%d, flow=%d, adaptive=%d, budget=%d%%",
+         g_cfg.multiplier, g_cfg.flow_side, g_cfg.adaptive, g_cfg.gpu_budget);
+
+    // Keep SurfaceControl capture disabled on the experimental Mali path.
+    if (!profile.maliG57Candidate && g_cfg.hook_delay_ms <= 0 && capture::installSc())
+        LOGD("SurfaceControl source hooks installed");
+
+    std::thread([] {
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(50 + g_cfg.hook_delay_ms));
+
+        // Retry only the configured capture path. Mali mode intentionally has
+        // no EGL/Vulkan-present/SurfaceControl fallback hooks.
+        for (int attempt = 0; attempt < 400; ++attempt) {
+            if (hooks::tryInstall()) {
+                LOGI("Frame Generation capture hooks are ready");
+                return;
+            }
+            usleep(attempt < 100 ? 100 * 1000 : 500 * 1000);
+        }
+
+        LOGW("Frame Generation capture hooks could not be installed; Minecraft rendering remains unmodified");
+    }).detach();
+    return true;
+}
     if (g_started.exchange(true))
         return;
 
@@ -214,16 +367,17 @@ void configure(int requestedMultiplier, bool autoOptimize) {
     const int selected = autoOptimize
         ? std::min(requested, profile.recommendedMultiplier)
         : requested;
+    const int runtimeMultiplier = profile.maliG57Candidate ? 2 : selected;
 
     // These are runtime-selected defaults, not user-facing tuning knobs.
     // Auto Optimize keeps the device-specific working resolution and GPU
     // budget; the MyFG governor observes Vulkan GPU timestamps and adjusts
     // flow resolution / generated-frame count when the game load changes.
-    g_cfg.multiplier = selected;
-    g_cfg.max_gen = 7;
-    g_cfg.flow_side = autoOptimize ? profile.flowSide : 128;
-    g_cfg.adaptive = autoOptimize ? 1 : 0;
-    g_cfg.gpu_budget = autoOptimize ? profile.gpuBudget : 30;
+    g_cfg.multiplier = runtimeMultiplier;
+    g_cfg.max_gen = profile.maliG57Candidate ? 1 : 7;
+    g_cfg.flow_side = profile.maliG57Candidate ? 96 : (autoOptimize ? profile.flowSide : 128);
+    g_cfg.adaptive = (profile.maliG57Candidate || autoOptimize) ? 1 : 0;
+    g_cfg.gpu_budget = profile.maliG57Candidate ? 12 : (autoOptimize ? profile.gpuBudget : 30);
 
     // Thermal protection stays enabled in both modes to avoid runaway heat.
     g_cfg.thermal = 1;
@@ -238,16 +392,20 @@ void configure(int requestedMultiplier, bool autoOptimize) {
     g_cfg.panel_anchor = 0;
     g_cfg.display_fps = 0;
     g_cfg.auto_rate = 1;
-    // Do not touch the game's render path on unverified vendors. The
-    // upstream capture/injection pipeline is documented as Snapdragon-tested
-    // only; this project must fail closed on Mali/MediaTek and unknown GPUs.
-    const int hooksAllowed = profile.upstreamTestedPlatform ? 1 : 0;
-    g_cfg.hook_surface = hooksAllowed;
-    g_cfg.hook_egl = hooksAllowed;
-    g_cfg.hook_anw = hooksAllowed;
-    g_cfg.hook_swap = hooksAllowed;
-    g_cfg.hook_present = hooksAllowed;
-    g_cfg.hook_vk = 0;
+    // Qualcomm retains the original capture modes. Mali-G57 uses the
+    // stricter BufferQueue-only experimental profile after a Vulkan preflight.
+    if (profile.maliG57Candidate) {
+        applyMaliSafeCaptureProfile();
+    } else {
+        const int hooksAllowed = profile.upstreamTestedPlatform ? 1 : 0;
+        g_cfg.hook_surface = hooksAllowed;
+        g_cfg.hook_egl = hooksAllowed;
+        g_cfg.hook_anw = hooksAllowed;
+        g_cfg.hook_swap = hooksAllowed;
+        g_cfg.hook_present = hooksAllowed;
+        g_cfg.hook_vk = 0;
+        g_cfg.hook_sc = profile.upstreamTestedPlatform ? -1 : 0;
+    }
     g_cfg.fallback_ms = 10000;
     g_cfg.hdr = 0;
     g_cfg.hud = 0;
@@ -265,8 +423,9 @@ void configure(int requestedMultiplier, bool autoOptimize) {
          selected, requested, g_cfg.flow_side, g_cfg.gpu_budget);
 }
 
-bool isSupportedDevice() {
-    return deviceProfile().upstreamTestedPlatform;
+bool isDeviceCandidate() {
+    const DeviceProfile& profile = deviceProfile();
+    return profile.upstreamTestedPlatform || profile.maliG57Candidate;
 }
 
 std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
@@ -286,8 +445,13 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
     if (!profile.graphics.empty()) device += " · Graphics: " + profile.graphics;
 
     std::string summary = "Detected: " + device + ". Profile: " + profile.tier + ". ";
-    if (!profile.upstreamTestedPlatform) {
-        summary += "Frame Generation is blocked for safety: the embedded capture pipeline is only reported as tested on Qualcomm Snapdragon/Adreno. No game-render hooks will be installed on this device. ";
+    if (profile.maliG57Candidate) {
+        std::lock_guard<std::mutex> lock(g_maliProbeMutex);
+        summary += g_maliProbeMessage + " The experimental Mali profile is capped at 2x with a 96-pixel flow side and a low GPU budget.";
+    } else if (profile.upstreamTestedPlatform) {
+        summary += "Qualcomm/Adreno backend detected. ";
+    } else {
+        summary += "Frame Generation is unavailable on this unvalidated GPU/SoC; no render hooks will be installed. ";
     }
     if (autoOptimize) {
         summary += "Auto Optimize is ON: starts at up to " + std::to_string(selected) +
@@ -300,19 +464,29 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
     return summary;
 }
 
-void setEnabled(bool enabled) {
-    if (enabled && !deviceProfile().upstreamTestedPlatform) {
+bool setEnabled(bool enabled) {
+    if (!enabled) {
         g_cfg.enable = 0;
-        LOGW("Frame Generation request rejected: unsupported or unverified GPU/SoC; render hooks remain disabled");
-        return;
-    }
-    g_cfg.enable = enabled ? 1 : 0;
-    if (enabled) {
-        startPipelineOnce();
-        LOGI("Frame Generation enabled");
-    } else {
         LOGI("Frame Generation paused");
+        return true;
     }
+
+    const DeviceProfile& profile = deviceProfile();
+    if (!profile.upstreamTestedPlatform && !profile.maliG57Candidate) {
+        g_cfg.enable = 0;
+        LOGW("Frame Generation request rejected: unsupported GPU/SoC; renderer hooks remain disabled");
+        return false;
+    }
+    if (!startPipelineOnce()) {
+        g_cfg.enable = 0;
+        return false;
+    }
+
+    // Do not enable the pipeline until the Vulkan/WFG preflight has completed
+    // and the selected capture path is ready to start.
+    g_cfg.enable = 1;
+    LOGI("Frame Generation enabled");
+    return true;
 }
 
 } // namespace ultraframgen::framegen
