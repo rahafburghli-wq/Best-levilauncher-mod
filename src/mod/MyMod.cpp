@@ -38,7 +38,7 @@ bool parseBool(std::string_view value, bool fallback) {
 }
 
 void normalizeConfig(ModConfig &config) {
-    config.version = 2;
+    config.version = 3;
     config.multiplier = std::clamp(config.multiplier, 2, 8);
     config.flowSide = std::clamp(config.flowSide, 96, 240);
     config.gpuBudget = std::clamp(config.gpuBudget, 10, 90);
