@@ -7,8 +7,15 @@
 namespace levipack {
 
 struct ModConfig {
-    int version = 1;
-    bool showStatusOverlay = false;
+    int version = 2;
+    bool frameGenerationEnabled = false;
+    int multiplier = 8;
+    int flowSide = 128;
+    bool adaptiveQuality = true;
+    int gpuBudget = 30;
+    bool thermalProtection = true;
+    int thermalHighC = 43;
+    int thermalLowC = 40;
 };
 
 nlohmann::json makeDefaultConfigJson();
@@ -17,18 +24,29 @@ nlohmann::json makeConfigSchemaJson();
 } // namespace levipack
 
 template <> struct pl::config::Schema<levipack::ModConfig> {
-    static constexpr std::string_view title = "LeviPack";
+    static constexpr std::string_view title = "LeviPack Frame Generation";
     static constexpr std::string_view description =
-        "Base settings for the LeviPack Android client.";
+        "Vulkan optical-flow interpolation. Eight-times is a ceiling, not a guaranteed frame rate.";
 
     static constexpr pl::config::FieldSchema field(std::string_view name) {
         if (name == "version")
-            return {.title = "Version", .readOnly = true};
-        if (name == "showStatusOverlay")
-            return {
-                .title = "Show Status Overlay",
-                .description = "Displays a small diagnostic label while enabled."
-            };
+            return {"Version", "Config schema version.", std::nullopt, std::nullopt, true};
+        if (name == "frameGenerationEnabled")
+            return {"Frame Generation", "Enable the optical-flow frame generation pipeline."};
+        if (name == "multiplier")
+            return {"Maximum Multiplier", "Requested output multiplier; limited by display refresh and GPU capacity.", 2.0, 8.0, false};
+        if (name == "flowSide")
+            return {"Optical Flow Resolution", "Working resolution for motion estimation. Lower values reduce GPU load.", 96.0, 240.0, false};
+        if (name == "adaptiveQuality")
+            return {"Adaptive Quality", "Reduce flow resolution or generated frames when GPU work exceeds its budget."};
+        if (name == "gpuBudget")
+            return {"GPU Budget", "Maximum share of the source frame interval used by interpolation.", 10.0, 90.0, false};
+        if (name == "thermalProtection")
+            return {"Thermal Protection", "Reduce output when the battery temperature crosses the configured limit."};
+        if (name == "thermalHighC")
+            return {"Thermal Limit", "Temperature at which generation is reduced.", 38.0, 55.0, false};
+        if (name == "thermalLowC")
+            return {"Thermal Resume", "Temperature below which full generation can resume.", 30.0, 54.0, false};
         return {};
     }
 };
