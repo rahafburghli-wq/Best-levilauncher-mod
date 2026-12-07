@@ -1,0 +1,51 @@
+name: Build LeviPack (Android ARM64)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install build tools
+        shell: bash
+        run: |
+          sdkmanager "platforms;android-28" "ndk;28.2.13676358"
+          sudo apt-get update
+          sudo apt-get install -y ninja-build powershell
+
+      - name: Build ARM64 LeviPack
+        shell: pwsh
+        run: ./scripts/package.ps1 -Abi arm64-v8a
+
+      - name: Verify package layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          PACKAGE="$(find build-arm64-v8a -maxdepth 1 -type f -name '*.levipack' -print -quit)"
+          test -n "$PACKAGE"
+          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/manifest.json'
+          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/liblevipack.so'
+          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/config/config.json'
+          unzip -Z1 "$PACKAGE" | grep -Fx 'levipack/config/config.schema.json'
+
+      - name: Upload ARM64 LeviPack
+        uses: actions/upload-artifact@v4
+        with:
+          name: LeviPack-arm64-1.26.66
+          path: build-arm64-v8a/*.levipack
+          if-no-files-found: error
+          retention-days: 14
