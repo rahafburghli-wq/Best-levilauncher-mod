@@ -59,7 +59,7 @@ bool registerFrameGenerationConfigSchema(const ModConfig &config, const std::str
     multiplier.key = "multiplier";
     multiplier.category = "frame-generation";
     multiplier.title = "Frame Multiplier";
-    multiplier.description = "Choose the generated output multiplier. The display refresh rate and GPU capacity still limit the actual output.";
+    multiplier.description = "Set the maximum ceiling from 2x to 8x. Auto Optimize may select a lower safe value for your detected phone; turn Auto Optimize off to use your selection directly.";
     multiplier.type = ConfigControlTypeV2::Choice;
     multiplier.choiceStyle = ConfigChoiceStyleV2::Chips;
     multiplier.defaultValue = std::to_string(config.multiplier);
