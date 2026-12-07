@@ -141,10 +141,8 @@ bool UltraFramGenMod::load() {
 bool UltraFramGenMod::enable() {
     auto &self = getSelf();
 
-    // Remove the launcher-provided floating shortcut from the middle of the screen.
-    if (!pl::modmenu::setFloatingMenuButtonVisible(false)) {
-        self.getLogger().warn("Could not hide the floating Menu shortcut");
-    }
+    // Do not change LeviLauncher's own menu or floating-button visibility.
+    // UltraFramGen only registers its own module below.
 
     ModConfig snapshot;
     {
@@ -167,7 +165,6 @@ bool UltraFramGenMod::enable() {
 
     if (!registered) {
         self.getLogger().error("Could not register Frame Generation in Mod Menu");
-        pl::modmenu::setFloatingMenuButtonVisible(true);
         return false;
     }
 
@@ -190,7 +187,6 @@ bool UltraFramGenMod::enable() {
 bool UltraFramGenMod::disable() {
     framegen::setEnabled(false);
     unregisterMenuModule();
-    pl::modmenu::setFloatingMenuButtonVisible(true);
     getSelf().getLogger().info("UltraFramGen disabled");
     return true;
 }
@@ -198,7 +194,6 @@ bool UltraFramGenMod::disable() {
 bool UltraFramGenMod::unload() {
     framegen::setEnabled(false);
     unregisterMenuModule();
-    pl::modmenu::setFloatingMenuButtonVisible(true);
 
     std::lock_guard lock(mConfigMutex);
     mConfigFile.reset();
