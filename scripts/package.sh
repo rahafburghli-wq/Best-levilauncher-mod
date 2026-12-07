@@ -31,7 +31,7 @@ cmake --build "$CONFIG_BUILD" --target levi_generate_config --parallel 2
 cmake -S "$ROOT" -B "$ANDROID_BUILD" -G Ninja \
   "-DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN" \
   "-DANDROID_ABI=$ABI" \
-  "-DANDROID_PLATFORM=android-28" \
+  "-DANDROID_PLATFORM=android-29" \
   "-DANDROID_STL=c++_shared" \
   "-DLEVI_PACKAGE_CONFIG_DIR=$CONFIG_BUILD/generated-config"
 
