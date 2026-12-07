@@ -258,14 +258,13 @@ bool probeMaliBackend() {
 }
 
 void applyMaliSafeCaptureProfile() {
-    // Capture through the Surface + BufferQueue path so each frame carries
-    // the real ANativeWindow and acquire fence. ANativeWindow_fromSurface is
-    // retained only as a fallback if the Surface hook cannot be installed.
-    // EGL swap, Vulkan present, BLAST, SurfaceControl-source and queue-priority
-    // hooks stay disabled on this experimental device.
-    g_cfg.hook_surface = 1;
-    g_cfg.hook_egl = 0;
-    g_cfg.hook_anw = 1;
+    // Avoid the private Surface::queueBuffer hook on the experimental
+    // Android 16/Mali path. Read buffers through BufferQueue request/attach/
+    // queue slot tracking, and find the game window through public Android
+    // ANativeWindow/EGL entry points only.
+    g_cfg.hook_surface = 0;
+    g_cfg.hook_egl = 1;
+    g_cfg.hook_anw = 2;
     g_cfg.hook_swap = 0;
     g_cfg.hook_present = 0;
     g_cfg.hook_vk = 0;
