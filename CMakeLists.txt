@@ -165,6 +165,7 @@ add_library(myfg_core STATIC
 )
 set_target_properties(myfg_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(myfg_core PRIVATE
+    src
     "${MYFG_SOURCE_DIR}/src"
     "${MYFG_SOURCE_DIR}/wfg/include"
     "${dobby_SOURCE_DIR}/include"
