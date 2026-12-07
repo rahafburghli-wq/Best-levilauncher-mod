@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cctype>
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <thread>
 #include <unistd.h>
