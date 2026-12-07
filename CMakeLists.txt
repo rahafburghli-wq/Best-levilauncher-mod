@@ -265,6 +265,30 @@ if(_myfg_sc_patch_marker EQUAL -1)
     file(WRITE "${MYFG_SOURCE_DIR}/src/hooks.cpp" "${_myfg_hooks_source}")
 endif()
 
+# Never install capture/render hooks while the user has Frame Generation paused.
+# The retry thread can outlive a rapid ON->OFF toggle, so guard the hook installer
+# itself as well as the thread that calls it.
+file(READ "${MYFG_SOURCE_DIR}/src/hooks.cpp" _myfg_hooks_source)
+string(FIND "${_myfg_hooks_source}" "UltraFramGen: refuse capture hooks while disabled" _myfg_disabled_hooks_marker)
+if(_myfg_disabled_hooks_marker EQUAL -1)
+    set(_myfg_old_try_install [=[
+bool tryInstall() {
+    g_attempts++;
+]=])
+    set(_myfg_new_try_install [=[
+bool tryInstall() {
+    // UltraFramGen: refuse capture hooks while disabled.
+    if (!g_cfg.enable) return false;
+    g_attempts++;
+]=])
+    string(FIND "${_myfg_hooks_source}" "${_myfg_old_try_install}" _myfg_old_try_install_pos)
+    if(_myfg_old_try_install_pos EQUAL -1)
+        message(FATAL_ERROR "Could not apply the disabled-state capture-hook guard to MyFG hooks.cpp")
+    endif()
+    string(REPLACE "${_myfg_old_try_install}" "${_myfg_new_try_install}" _myfg_hooks_source "${_myfg_hooks_source}")
+    file(WRITE "${MYFG_SOURCE_DIR}/src/hooks.cpp" "${_myfg_hooks_source}")
+endif()
+
 if(NOT TARGET preloader)
     add_subdirectory("${preloader_android_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_preloader_android")
 endif()
