@@ -13,7 +13,6 @@ namespace levipack {
 class LeviPackMod {
 public:
     static LeviPackMod &instance();
-
     LeviPackMod();
 
     [[nodiscard]] ll::mod::NativeMod &getSelf() const { return mSelf; }
@@ -30,9 +29,14 @@ private:
     std::optional<pl::config::ConfigFile<ModConfig>> mConfigFile;
     bool mModuleRegistered = false;
 
-    static void onStatusToggle(std::string_view moduleId, bool enabled);
-    void handleStatusToggle(std::string_view moduleId, bool enabled);
-    void submitStatusOverlay(bool enabled);
+    static void onFrameGenerationToggle(std::string_view moduleId, bool enabled);
+    static void onConfigChanged(std::string_view moduleId, std::string_view key,
+                                std::string_view value);
+    void handleFrameGenerationToggle(std::string_view moduleId, bool enabled);
+    void handleConfigChanged(std::string_view moduleId, std::string_view key,
+                             std::string_view value);
+    void applyFrameGenerationConfig();
+    bool saveConfigLocked();
     void unregisterMenuModule();
 };
 
