@@ -312,7 +312,10 @@ bool startPipelineOnce() {
 
         // A disabled module must never install hooks later in the background.
         for (int attempt = 0; attempt < 400; ++attempt) {
+            bool installed = false;
             {
+                // Serialize the last enabled-state check and the hook attempt
+                // with setEnabled(false), closing the toggle/install race.
                 std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
                 if (generation != g_startGeneration || !g_cfg.enable) {
                     if (generation == g_startGeneration)
@@ -320,17 +323,15 @@ bool startPipelineOnce() {
                     LOGI("Frame Generation hook installation cancelled while disabled");
                     return;
                 }
-            }
 
-            if (hooks::tryInstall()) {
-                std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
-                if (generation == g_startGeneration) {
+                installed = hooks::tryInstall();
+                if (installed && generation == g_startGeneration) {
                     g_captureHooksReady = true;
                     g_startInProgress = false;
                     LOGI("Frame Generation capture hooks are ready");
                 }
-                return;
             }
+            if (installed) return;
             usleep(attempt < 100 ? 100 * 1000 : 500 * 1000);
         }
 
@@ -468,9 +469,9 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
 
 bool setEnabled(bool enabled) {
     if (!enabled) {
-        g_cfg.enable = 0;
         {
             std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
+            g_cfg.enable = 0;
             if (!g_captureHooksReady) {
                 ++g_startGeneration;
                 g_startInProgress = false;
@@ -491,9 +492,11 @@ bool setEnabled(bool enabled) {
         return false;
     }
 
-    // Do not enable the pipeline until the Vulkan/WFG preflight has completed
-    // and the selected capture path is ready to start.
-    g_cfg.enable = 1;
+    // Do not enable the pipeline until the Vulkan/WFG preflight has completed.
+    {
+        std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
+        g_cfg.enable = 1;
+    }
     LOGI("Frame Generation enabled");
     return true;
 }
