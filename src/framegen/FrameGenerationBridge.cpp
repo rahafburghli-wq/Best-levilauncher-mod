@@ -83,7 +83,7 @@ DeviceProfile detectDeviceProfile() {
 
     const std::string gpuAndSoc = profile.graphics + " " + profile.soc + " " +
                                   firstProperty({"ro.hardware", "ro.board.platform"});
-    profile.lowPowerGpu = containsAny(gpuAndSoc, {"mali", "mediatek", "mtk", "mt6789", "mt6877", "mt6833"});
+    profile.lowPowerGpu = containsAny(gpuAndSoc, {"mali-g31", "mali g31", "mali-g51", "mali g51", "mali-g52", "mali g52", "mali-g57", "mali g57", "helio g99", "helio g96", "helio g88", "helio g85", "mt6789"});
 
     // Initial profile selection is intentionally conservative. The embedded
     // GPU-time governor then raises quality only after sustained headroom and
