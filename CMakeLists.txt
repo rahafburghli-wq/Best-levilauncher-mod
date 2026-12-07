@@ -17,14 +17,20 @@ set(MOD_ICON "" CACHE STRING "Optional package-relative icon path")
 
 include(FetchContent)
 
-# Pin to the Preloader revision used by the official Android LeviLauncher source.
-# This revision includes the floating-menu visibility API used below.
+# Pin the same Preloader revision bundled by the official Android LeviLauncher
+# source. Fetch the source without configuring it on the host: Preloader is
+# an Android-only target.
 FetchContent_Declare(
     preloader_android
     GIT_REPOSITORY https://github.com/LiteLDev/preloader-android.git
     GIT_TAG cc08b40a31471d3e2dedb267f5f17b28da2b0604
-    SOURCE_SUBDIR cmake/preloader-sdk
 )
+FetchContent_GetProperties(preloader_android)
+if(NOT preloader_android_POPULATED)
+    FetchContent_Populate(preloader_android)
+endif()
+set(LEVI_PRELOADER_INCLUDE_DIR "${preloader_android_SOURCE_DIR}/include")
+
 FetchContent_Declare(
     nlohmann_json
     GIT_REPOSITORY https://github.com/nlohmann/json.git
@@ -48,10 +54,7 @@ FetchContent_Declare(
 set(FMT_DOC OFF CACHE BOOL "Disable fmt docs" FORCE)
 set(FMT_TEST OFF CACHE BOOL "Disable fmt tests" FORCE)
 set(FMT_INSTALL OFF CACHE BOOL "Disable fmt install rules" FORCE)
-FetchContent_MakeAvailable(preloader_android nlohmann_json boost_pfr magic_enum fmt)
-
-FetchContent_GetProperties(preloader_android)
-set(LEVI_PRELOADER_INCLUDE_DIR "${preloader_android_SOURCE_DIR}/include")
+FetchContent_MakeAvailable(nlohmann_json boost_pfr magic_enum fmt)
 
 if(NOT ANDROID)
     set(LEVI_GENERATED_CONFIG_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated-config")
@@ -78,28 +81,21 @@ if(NOT ANDROID)
     return()
 endif()
 
-if(NOT DEFINED LEVI_PACKAGE_CONFIG_DIR)
-    set(LEVI_PACKAGE_CONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/config" CACHE PATH
-        "Directory containing config.json and config.schema.json to package")
-endif()
-
-get_filename_component(LEVI_PACKAGE_CONFIG_DIR "${LEVI_PACKAGE_CONFIG_DIR}" ABSOLUTE)
-set(LEVI_PACKAGE_CONFIG_JSON "${LEVI_PACKAGE_CONFIG_DIR}/config.json")
-set(LEVI_PACKAGE_CONFIG_SCHEMA "${LEVI_PACKAGE_CONFIG_DIR}/config.schema.json")
-
-if(NOT EXISTS "${LEVI_PACKAGE_CONFIG_JSON}")
-    message(FATAL_ERROR "Missing generated config.json: ${LEVI_PACKAGE_CONFIG_JSON}")
-endif()
-if(NOT EXISTS "${LEVI_PACKAGE_CONFIG_SCHEMA}")
-    message(FATAL_ERROR "Missing generated config.schema.json: ${LEVI_PACKAGE_CONFIG_SCHEMA}")
-endif()
-
 if(NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "LeviPack currently builds only for arm64-v8a; got: ${CMAKE_ANDROID_ARCH_ABI}")
 endif()
 
-option(LEVI_LINK_PRELOADER "Link the Preloader SDK target into the mod" ON)
-if(LEVI_LINK_PRELOADER AND NOT TARGET preloader)
+if(NOT DEFINED LEVI_PACKAGE_CONFIG_DIR)
+    message(FATAL_ERROR "LEVI_PACKAGE_CONFIG_DIR must point to generated config files")
+endif()
+get_filename_component(LEVI_PACKAGE_CONFIG_DIR "${LEVI_PACKAGE_CONFIG_DIR}" ABSOLUTE)
+set(LEVI_PACKAGE_CONFIG_JSON "${LEVI_PACKAGE_CONFIG_DIR}/config.json")
+set(LEVI_PACKAGE_CONFIG_SCHEMA "${LEVI_PACKAGE_CONFIG_DIR}/config.schema.json")
+if(NOT EXISTS "${LEVI_PACKAGE_CONFIG_JSON}" OR NOT EXISTS "${LEVI_PACKAGE_CONFIG_SCHEMA}")
+    message(FATAL_ERROR "Generated config.json and config.schema.json are required in ${LEVI_PACKAGE_CONFIG_DIR}")
+endif()
+
+if(NOT TARGET preloader)
     add_subdirectory("${preloader_android_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/_preloader_android")
 endif()
 
@@ -121,19 +117,15 @@ target_compile_options(${MOD_LIBRARY_NAME} PRIVATE
 )
 target_link_options(${MOD_LIBRARY_NAME} PRIVATE "-Wl,-z,max-page-size=16384")
 
-find_library(log-lib log REQUIRED)
+find_library(LEVI_LOG_LIB log REQUIRED)
 target_link_libraries(${MOD_LIBRARY_NAME} PRIVATE
-    ${log-lib}
+    ${LEVI_LOG_LIB}
     nlohmann_json::nlohmann_json
     Boost::pfr
     magic_enum::magic_enum
     fmt::fmt
+    preloader
 )
-if(TARGET preloader)
-    target_link_libraries(${MOD_LIBRARY_NAME} PRIVATE preloader)
-else()
-    target_link_options(${MOD_LIBRARY_NAME} PRIVATE "-Wl,--unresolved-symbols=ignore-all")
-endif()
 
 if(NOT CMAKE_STRIP)
     message(FATAL_ERROR "CMAKE_STRIP is required to strip the generated library.")
