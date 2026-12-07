@@ -8,18 +8,155 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
+#include <cstdint>
+#include <string>
 #include <thread>
 #include <unistd.h>
+#include <sys/system_properties.h>
+#include <sys/sysinfo.h>
 
 namespace {
 
 std::atomic<bool> g_started{false};
 
+struct DeviceProfile {
+    std::string manufacturer;
+    std::string model;
+    std::string soc;
+    std::string graphics;
+    uint64_t ramMb = 0;
+    int cpuCores = 0;
+    int recommendedMultiplier = 2;
+    int flowSide = 96;
+    int gpuBudget = 18;
+    int thermalHighC = 42;
+    int thermalLowC = 39;
+    std::string tier = "Conservative";
+    bool lowPowerGpu = false;
+};
+
+std::string readProperty(const char* key) {
+    char value[PROP_VALUE_MAX] = {};
+    if (__system_property_get(key, value) <= 0) return {};
+    return value;
+}
+
+std::string firstProperty(std::initializer_list<const char*> keys) {
+    for (const char* key : keys) {
+        std::string value = readProperty(key);
+        if (!value.empty() && value != "unknown") return value;
+    }
+    return {};
+}
+
+std::string lower(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+    return value;
+}
+
+bool containsAny(const std::string& value, std::initializer_list<const char*> needles) {
+    const std::string text = lower(value);
+    for (const char* needle : needles) {
+        if (text.find(needle) != std::string::npos) return true;
+    }
+    return false;
+}
+
+DeviceProfile detectDeviceProfile() {
+    DeviceProfile profile;
+    profile.manufacturer = firstProperty({"ro.product.manufacturer", "ro.product.brand"});
+    profile.model = firstProperty({"ro.product.marketname", "ro.product.model", "ro.product.device"});
+    profile.soc = firstProperty({"ro.soc.model", "ro.board.platform", "ro.hardware"});
+    profile.graphics = firstProperty({"ro.hardware.egl", "ro.hardware.vulkan", "ro.hardware.gpu"});
+    if (profile.graphics.empty()) profile.graphics = "GPU name not exposed by Android";
+
+    struct sysinfo info {};
+    if (sysinfo(&info) == 0 && info.mem_unit > 0) {
+        const uint64_t bytes = static_cast<uint64_t>(info.totalram) *
+                               static_cast<uint64_t>(info.mem_unit);
+        profile.ramMb = bytes / (1024ULL * 1024ULL);
+    }
+    const long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    profile.cpuCores = cores > 0 && cores < 257 ? static_cast<int>(cores) : 0;
+
+    const std::string gpuAndSoc = profile.graphics + " " + profile.soc + " " +
+                                  firstProperty({"ro.hardware", "ro.board.platform"});
+    profile.lowPowerGpu = containsAny(gpuAndSoc, {"mali", "mediatek", "mtk", "mt6789", "mt6877", "mt6833"});
+
+    // Initial profile selection is intentionally conservative. The embedded
+    // GPU-time governor then raises quality only after sustained headroom and
+    // reduces it quickly when interpolation competes with the game.
+    if (profile.ramMb >= 12ULL * 1024ULL && profile.cpuCores >= 8) {
+        profile.recommendedMultiplier = 5;
+        profile.flowSide = 176;
+        profile.gpuBudget = 38;
+        profile.thermalHighC = 45;
+        profile.thermalLowC = 42;
+        profile.tier = "High performance";
+    } else if (profile.ramMb >= 8ULL * 1024ULL && profile.cpuCores >= 8) {
+        profile.recommendedMultiplier = 4;
+        profile.flowSide = 152;
+        profile.gpuBudget = 32;
+        profile.thermalHighC = 44;
+        profile.thermalLowC = 41;
+        profile.tier = "Performance";
+    } else if (profile.ramMb >= 6ULL * 1024ULL && profile.cpuCores >= 6) {
+        profile.recommendedMultiplier = 3;
+        profile.flowSide = 128;
+        profile.gpuBudget = 26;
+        profile.thermalHighC = 43;
+        profile.thermalLowC = 40;
+        profile.tier = "Balanced";
+    } else if (profile.ramMb >= 4ULL * 1024ULL && profile.cpuCores >= 4) {
+        profile.recommendedMultiplier = 2;
+        profile.flowSide = 112;
+        profile.gpuBudget = 20;
+        profile.thermalHighC = 42;
+        profile.thermalLowC = 39;
+        profile.tier = "Battery-friendly";
+    } else {
+        profile.recommendedMultiplier = 2;
+        profile.flowSide = 96;
+        profile.gpuBudget = 16;
+        profile.thermalHighC = 41;
+        profile.thermalLowC = 38;
+        profile.tier = "Low-resource";
+    }
+
+    // Mali / entry-level MediaTek parts get a lower starting ceiling. This is
+    // not a hard limit: users can disable Auto Optimize to request a manual cap.
+    if (profile.lowPowerGpu) {
+        profile.recommendedMultiplier = std::min(profile.recommendedMultiplier, 2);
+        profile.flowSide = std::min(profile.flowSide, 112);
+        profile.gpuBudget = std::min(profile.gpuBudget, 22);
+        profile.tier += " (Mali/MediaTek-safe)";
+    }
+
+    // Missing RAM/CPU properties must not accidentally classify the device as
+    // powerful. Keep a safe fallback profile instead.
+    if (profile.ramMb == 0 || profile.cpuCores == 0) {
+        profile.recommendedMultiplier = 2;
+        profile.flowSide = 96;
+        profile.gpuBudget = 16;
+        profile.thermalHighC = 41;
+        profile.thermalLowC = 38;
+        profile.tier = "Fallback-safe (partial hardware data)";
+    }
+    return profile;
+}
+
+const DeviceProfile& deviceProfile() {
+    static const DeviceProfile profile = detectDeviceProfile();
+    return profile;
+}
+
 void startPipelineOnce() {
     if (g_started.exchange(true))
         return;
 
-    LOGI("LeviPack Frame Generation: starting rootless Preloader adapter; multiplier=x%d, flow=%d, adaptive=%d, budget=%d%%",
+    LOGI("Frame Generation: hooks starting; multiplier=x%d, flow=%d, adaptive=%d, budget=%d%%",
          g_cfg.multiplier, g_cfg.flow_side, g_cfg.adaptive, g_cfg.gpu_budget);
 
     // SurfaceControl capture is optional. The ordinary Minecraft window is
@@ -59,26 +196,33 @@ bool auxProcess() {
 
 namespace levipack::framegen {
 
-void configure(int multiplier, int flowSide, bool adaptive, int gpuBudget,
-               bool thermalProtection, int thermalHighC, int thermalLowC) {
-    // MyFG accepts at most seven intermediate frames (eight total frames per
-    // source frame). The presenter still caps output at the display refresh
-    // rate and the adaptive governor may reduce the requested multiplier.
-    g_cfg.multiplier = std::clamp(multiplier, 2, 8);
+void configure(int requestedMultiplier, bool autoOptimize) {
+    const DeviceProfile& profile = deviceProfile();
+    const int requested = std::clamp(requestedMultiplier, 2, 8);
+    const int selected = autoOptimize
+        ? std::min(requested, profile.recommendedMultiplier)
+        : requested;
+
+    // These are runtime-selected defaults, not user-facing tuning knobs.
+    // Auto Optimize keeps the device-specific working resolution and GPU
+    // budget; the MyFG governor observes Vulkan GPU timestamps and adjusts
+    // flow resolution / generated-frame count when the game load changes.
+    g_cfg.multiplier = selected;
     g_cfg.max_gen = 7;
-    g_cfg.flow_side = std::clamp(flowSide, 96, 240);
-    g_cfg.adaptive = adaptive ? 1 : 0;
-    g_cfg.gpu_budget = std::clamp(gpuBudget, 10, 90);
-    g_cfg.thermal = thermalProtection ? 1 : 0;
-    g_cfg.thermal_hi = std::clamp(thermalHighC, 38, 55);
-    g_cfg.thermal_lo = std::clamp(thermalLowC, 30, g_cfg.thermal_hi - 1);
+    g_cfg.flow_side = autoOptimize ? profile.flowSide : 128;
+    g_cfg.adaptive = autoOptimize ? 1 : 0;
+    g_cfg.gpu_budget = autoOptimize ? profile.gpuBudget : 30;
+
+    // Thermal protection stays enabled in both modes to avoid runaway heat.
+    g_cfg.thermal = 1;
+    g_cfg.thermal_hi = profile.thermalHighC;
+    g_cfg.thermal_lo = profile.thermalLowC;
     g_cfg.thermal_hz = 60;
 
-    // Device-specific starting profile: Redmi Note 14 4G / Mali-G57 MC2.
-    // These are conservative defaults, not a claim that the Mali driver has
-    // already been runtime-validated.
-    g_cfg.panel_hz = 120;
-    g_cfg.panel_game_vote = 1;
+    // Let SurfaceFlinger / the actual display refresh drive presentation;
+    // never assume a fixed 120 Hz panel on every Android phone.
+    g_cfg.panel_hz = 0;
+    g_cfg.panel_game_vote = 0;
     g_cfg.panel_anchor = 0;
     g_cfg.display_fps = 0;
     g_cfg.auto_rate = 1;
@@ -97,6 +241,40 @@ void configure(int multiplier, int flowSide, bool adaptive, int gpuBudget,
     g_cfg.use_oncomplete = 1;
     g_cfg.stats = 1;
     g_cfg.sanitize();
+
+    LOGI("Auto Optimize %s: %s %s, RAM=%llu MB, cores=%d, target=x%d (requested cap=x%d), flow=%d, budget=%d%%",
+         autoOptimize ? "on" : "off",
+         profile.manufacturer.c_str(), profile.model.c_str(),
+         static_cast<unsigned long long>(profile.ramMb), profile.cpuCores,
+         selected, requested, g_cfg.flow_side, g_cfg.gpu_budget);
+}
+
+std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
+    const DeviceProfile& profile = deviceProfile();
+    const int requested = std::clamp(requestedMultiplier, 2, 8);
+    const int selected = autoOptimize
+        ? std::min(requested, profile.recommendedMultiplier)
+        : requested;
+
+    std::string device;
+    if (!profile.manufacturer.empty()) device += profile.manufacturer + " ";
+    if (!profile.model.empty()) device += profile.model;
+    if (device.empty()) device = "Android device";
+    if (profile.ramMb > 0) device += " · " + std::to_string(profile.ramMb / 1024) + " GB RAM";
+    if (profile.cpuCores > 0) device += " · " + std::to_string(profile.cpuCores) + " CPU cores";
+    if (!profile.soc.empty()) device += " · SoC: " + profile.soc;
+    if (!profile.graphics.empty()) device += " · Graphics: " + profile.graphics;
+
+    std::string summary = "Detected: " + device + ". Profile: " + profile.tier + ". ";
+    if (autoOptimize) {
+        summary += "Auto Optimize is ON: starts at up to " + std::to_string(selected) +
+                   "x (your selected ceiling is " + std::to_string(requested) +
+                   "x). GPU-time and thermal governors adjust workload while playing.";
+    } else {
+        summary += "Auto Optimize is OFF: manual ceiling " + std::to_string(selected) +
+                   "x. Thermal protection remains active.";
+    }
+    return summary;
 }
 
 void setEnabled(bool enabled) {
