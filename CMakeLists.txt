@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(levipack_android LANGUAGES CXX)
+project(levipack_android LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -88,6 +88,99 @@ endif()
 if(NOT DEFINED LEVI_PACKAGE_CONFIG_DIR)
     message(FATAL_ERROR "LEVI_PACKAGE_CONFIG_DIR must point to generated config files")
 endif()
+# Frame-generation engine: upstream MyFG capture/pacing pipeline plus the MIT WFG
+# optical-flow core. We embed the native pipeline directly in the Preloader mod;
+# the upstream Zygisk/root loader and /data/adb config layer are intentionally omitted.
+FetchContent_Declare(
+    myfg_upstream
+    GIT_REPOSITORY https://github.com/teldommm/MyFG.git
+    GIT_TAG 524fbc0e12ec45ddcb5643316797b9327f4b97c2
+)
+FetchContent_GetProperties(myfg_upstream)
+if(NOT myfg_upstream_POPULATED)
+    FetchContent_Populate(myfg_upstream)
+endif()
+set(MYFG_SOURCE_DIR "${myfg_upstream_SOURCE_DIR}")
+
+# Match the upstream Dobby revision used by MyFG.
+set(DOBBY_GENERATE_SHARED OFF CACHE BOOL "" FORCE)
+set(DOBBY_DEBUG OFF CACHE BOOL "" FORCE)
+set(Plugin.SymbolResolver OFF CACHE BOOL "" FORCE)
+set(DOBBY_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+set(DOBBY_BUILD_TEST OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    dobby
+    GIT_REPOSITORY https://github.com/jmpews/Dobby.git
+    GIT_TAG e9fe7fbecae47a2287e761080f8b1133cc22e8fa
+)
+FetchContent_MakeAvailable(dobby)
+if(TARGET dobby)
+    set_target_properties(dobby PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
+if(TARGET dobby-shared)
+    set_target_properties(dobby-shared PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
+if(TARGET dobby_static)
+    target_compile_options(dobby_static PRIVATE -w)
+endif()
+
+# WFG compiles its Vulkan compute shaders to SPIR-V during the build.
+set(_ndk "$ENV{ANDROID_NDK_HOME}")
+if(NOT _ndk)
+    set(_ndk "${CMAKE_ANDROID_NDK}")
+endif()
+set(_shader_hints "")
+if(_ndk)
+    set(_shader_hints "${_ndk}/shader-tools/linux-x86_64"
+                      "${_ndk}/shader-tools/darwin-x86_64"
+                      "${_ndk}/shader-tools/windows-x86_64")
+endif()
+find_program(GLSLC glslc HINTS ${_shader_hints})
+if(NOT GLSLC)
+    find_program(GLSLANG_VALIDATOR glslangValidator)
+endif()
+if(NOT GLSLC AND NOT GLSLANG_VALIDATOR)
+    message(FATAL_ERROR "WFG needs glslc from the Android NDK shader-tools or glslangValidator.")
+endif()
+add_subdirectory("${MYFG_SOURCE_DIR}/wfg" "${CMAKE_BINARY_DIR}/_myfg_wfg")
+
+# Frame capture, Vulkan optical-flow interpolation, output SurfaceControl layer,
+# vsync scheduling and adaptive/thermal governor. Upstream Zygisk main.cpp and
+# root-only live-config thread are deliberately not compiled.
+add_library(myfg_core STATIC
+    "${MYFG_SOURCE_DIR}/src/config.cpp"
+    "${MYFG_SOURCE_DIR}/src/util.cpp"
+    "${MYFG_SOURCE_DIR}/src/hooks.cpp"
+    "${MYFG_SOURCE_DIR}/src/capture.cpp"
+    "${MYFG_SOURCE_DIR}/src/sc_capture.cpp"
+    "${MYFG_SOURCE_DIR}/src/fallback_egl.cpp"
+    "${MYFG_SOURCE_DIR}/src/fallback_vk.cpp"
+    "${MYFG_SOURCE_DIR}/src/hud.cpp"
+    "${MYFG_SOURCE_DIR}/src/hdr.cpp"
+    "${MYFG_SOURCE_DIR}/src/display.cpp"
+    "${MYFG_SOURCE_DIR}/src/vsync.cpp"
+    "${MYFG_SOURCE_DIR}/src/vk_ctx.cpp"
+    "${MYFG_SOURCE_DIR}/src/pipeline.cpp"
+    src/framegen/FrameGenerationBridge.cpp
+)
+set_target_properties(myfg_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(myfg_core PRIVATE
+    "${MYFG_SOURCE_DIR}/src"
+    "${MYFG_SOURCE_DIR}/wfg/include"
+    "${dobby_SOURCE_DIR}/include"
+)
+target_compile_options(myfg_core PRIVATE
+    -O2 -g0 -fvisibility=hidden -fno-exceptions -fno-rtti
+    -Wall -Wextra -Wno-unused-parameter -Wno-unguarded-availability
+)
+target_link_options(myfg_core INTERFACE
+    -Wl,--exclude-libs,ALL
+    -Wl,--allow-multiple-definition
+    -Wl,-z,max-page-size=16384
+    -Wl,--gc-sections
+)
+target_link_libraries(myfg_core PUBLIC dobby_static wfg log android nativewindow sync dl)
+
 get_filename_component(LEVI_PACKAGE_CONFIG_DIR "${LEVI_PACKAGE_CONFIG_DIR}" ABSOLUTE)
 set(LEVI_PACKAGE_CONFIG_JSON "${LEVI_PACKAGE_CONFIG_DIR}/config.json")
 set(LEVI_PACKAGE_CONFIG_SCHEMA "${LEVI_PACKAGE_CONFIG_DIR}/config.schema.json")
@@ -125,6 +218,7 @@ target_link_libraries(${MOD_LIBRARY_NAME} PRIVATE
     magic_enum::magic_enum
     fmt::fmt
     preloader
+    myfg_core
 )
 
 if(NOT CMAKE_STRIP)
