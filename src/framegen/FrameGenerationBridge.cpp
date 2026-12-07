@@ -292,6 +292,34 @@ bool startPipelineOnce() {
         return false;
     }
 
+    if (g_started.exchange(true))
+        return true;
+
+    LOGI("Frame Generation: hooks starting; multiplier=x%d, flow=%d, adaptive=%d, budget=%d%%",
+         g_cfg.multiplier, g_cfg.flow_side, g_cfg.adaptive, g_cfg.gpu_budget);
+
+    // Keep SurfaceControl capture disabled on the experimental Mali path.
+    if (!profile.maliG57Candidate && g_cfg.hook_delay_ms <= 0 && capture::installSc())
+        LOGD("SurfaceControl source hooks installed");
+
+    std::thread([] {
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(50 + g_cfg.hook_delay_ms));
+
+        // Retry only the configured capture path. Mali mode intentionally has
+        // no EGL/Vulkan-present/SurfaceControl fallback hooks.
+        for (int attempt = 0; attempt < 400; ++attempt) {
+            if (hooks::tryInstall()) {
+                LOGI("Frame Generation capture hooks are ready");
+                return;
+            }
+            usleep(attempt < 100 ? 100 * 1000 : 500 * 1000);
+        }
+
+        LOGW("Frame Generation capture hooks could not be installed; Minecraft rendering remains unmodified");
+    }).detach();
+    return true;
+}
 } // namespace
 
 namespace myfg {
