@@ -19,17 +19,23 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
-      - name: Install build tools
+      - name: Install build tools and Android NDK
         shell: bash
         run: |
+          set -euo pipefail
           sdkmanager "platforms;android-28" "ndk;28.2.13676358"
           sudo apt-get update
-          sudo apt-get install -y ninja-build powershell
+          sudo apt-get install -y ninja-build
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Build ARM64 LeviPack
-        shell: pwsh
-        run: ./scripts/package.ps1 -Abi arm64-v8a
+        shell: bash
+        run: |
+          chmod +x ./scripts/package.sh
+          ./scripts/package.sh arm64-v8a
 
       - name: Verify package layout
         shell: bash
