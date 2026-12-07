@@ -47,7 +47,7 @@ void normalizeConfig(ModConfig &config) {
 }
 
 
-bool registerFrameGenerationConfigSchema(const ModConfig &config) {
+bool registerFrameGenerationConfigSchema(const ModConfig &config, const std::string &deviceSummary) {
     using namespace pl::modmenu;
 
     ConfigSchemaBuilder schema;
@@ -73,52 +73,25 @@ bool registerFrameGenerationConfigSchema(const ModConfig &config) {
     }
     schema.node(std::move(multiplier));
 
-    const auto addNode = [&schema](std::string key, std::string title,
-                                   std::string description, ConfigControlTypeV2 type,
-                                   std::string value, std::string minValue = {},
-                                   std::string maxValue = {}, std::string step = {},
-                                   std::string unit = {}) {
-        ConfigNodeV2 node;
-        node.id = key;
-        node.key = std::move(key);
-        node.category = "frame-generation";
-        node.title = std::move(title);
-        node.description = std::move(description);
-        node.type = type;
-        node.defaultValue = value;
-        node.currentValue = std::move(value);
-        node.hasCurrentValue = true;
-        node.minValue = std::move(minValue);
-        node.maxValue = std::move(maxValue);
-        node.step = std::move(step);
-        node.unit = std::move(unit);
-        schema.node(std::move(node));
-    };
+    ConfigNodeV2 autoOptimize;
+    autoOptimize.id = "auto-optimize";
+    autoOptimize.key = "autoOptimize";
+    autoOptimize.category = "frame-generation";
+    autoOptimize.title = "Auto Optimize";
+    autoOptimize.description = "Detects your phone and selects a starting profile. Runtime GPU and thermal governors adapt workload while playing.";
+    autoOptimize.type = ConfigControlTypeV2::Toggle;
+    autoOptimize.defaultValue = config.autoOptimize ? "true" : "false";
+    autoOptimize.currentValue = autoOptimize.defaultValue;
+    autoOptimize.hasCurrentValue = true;
+    schema.node(std::move(autoOptimize));
 
-    addNode("flowSide", "Optical Flow Resolution",
-            "Lower values reduce interpolation GPU work.",
-            ConfigControlTypeV2::SliderInt, std::to_string(config.flowSide),
-            "96", "240", "1", "px");
-    addNode("adaptiveQuality", "Adaptive Quality",
-            "Automatically lower interpolation work when the GPU is busy.",
-            ConfigControlTypeV2::Toggle,
-            config.adaptiveQuality ? "true" : "false");
-    addNode("gpuBudget", "GPU Budget",
-            "Target maximum share of the source frame interval used by interpolation.",
-            ConfigControlTypeV2::SliderInt, std::to_string(config.gpuBudget),
-            "10", "90", "1", "%");
-    addNode("thermalProtection", "Thermal Protection",
-            "Reduce or pause generated frames when the phone gets too hot.",
-            ConfigControlTypeV2::Toggle,
-            config.thermalProtection ? "true" : "false");
-    addNode("thermalHighC", "Thermal Limit",
-            "Temperature at which frame generation is reduced.",
-            ConfigControlTypeV2::SliderInt, std::to_string(config.thermalHighC),
-            "38", "55", "1", "°C");
-    addNode("thermalLowC", "Thermal Resume",
-            "Temperature below which full generation can resume.",
-            ConfigControlTypeV2::SliderInt, std::to_string(config.thermalLowC),
-            "30", std::to_string(config.thermalHighC - 1), "1", "°C");
+    ConfigNodeV2 device;
+    device.id = "detected-device";
+    device.category = "frame-generation";
+    device.title = "Detected Device";
+    device.description = deviceSummary;
+    device.type = ConfigControlTypeV2::Info;
+    schema.node(std::move(device));
 
     return pl::modmenu::setConfigSchemaJson(kFrameGenerationModuleId, schema.toJson());
 }
@@ -182,22 +155,12 @@ bool LeviPackMod::enable() {
     const bool registered = pl::modmenu::ModuleBuilder(
         std::string(kFrameGenerationModuleId), "Frame Generation")
         .modId(self.getId())
-        .description("Vulkan optical-flow frame interpolation with a requested maximum of up to 8x. Actual output is limited by display refresh, source FPS and GPU load.")
+        .description("Frame interpolation with automatic phone detection, adaptive GPU workload and thermal protection. Up to 8x can be requested, subject to the display and hardware.")
         .defaultEnabled(snapshot.frameGenerationEnabled)
+        .config("autoOptimize", "Auto Optimize", pl::modmenu::ConfigType::Toggle,
+                snapshot.autoOptimize ? "true" : "false")
         .config("multiplier", "Maximum Multiplier", pl::modmenu::ConfigType::SliderInt,
                 std::to_string(snapshot.multiplier), "2", "8")
-        .config("flowSide", "Optical Flow Resolution", pl::modmenu::ConfigType::SliderInt,
-                std::to_string(snapshot.flowSide), "96", "240")
-        .config("adaptiveQuality", "Adaptive Quality", pl::modmenu::ConfigType::Toggle,
-                snapshot.adaptiveQuality ? "true" : "false")
-        .config("gpuBudget", "GPU Budget", pl::modmenu::ConfigType::SliderInt,
-                std::to_string(snapshot.gpuBudget), "10", "90")
-        .config("thermalProtection", "Thermal Protection", pl::modmenu::ConfigType::Toggle,
-                snapshot.thermalProtection ? "true" : "false")
-        .config("thermalHighC", "Thermal Limit (°C)", pl::modmenu::ConfigType::SliderInt,
-                std::to_string(snapshot.thermalHighC), "38", "55")
-        .config("thermalLowC", "Thermal Resume (°C)", pl::modmenu::ConfigType::SliderInt,
-                std::to_string(snapshot.thermalLowC), "30", "54")
         .onToggle(onFrameGenerationToggle)
         .onConfigChanged(onConfigChanged)
         .registerModule();
@@ -209,7 +172,7 @@ bool LeviPackMod::enable() {
     }
 
     mModuleRegistered = true;
-    if (!registerFrameGenerationConfigSchema(snapshot)) {
+    if (!registerFrameGenerationConfigSchema(snapshot, framegen::deviceProfileSummary(snapshot.multiplier, snapshot.autoOptimize))) {
         self.getLogger().warn("Could not register the 2x-8x choice controls; using the integer slider fallback");
     }
     applyFrameGenerationConfig();
@@ -281,18 +244,8 @@ void LeviPackMod::handleConfigChanged(std::string_view moduleId, std::string_vie
 
         if (key == "multiplier") {
             mConfig.multiplier = std::clamp(parseInt(value, mConfig.multiplier), 2, 8);
-        } else if (key == "flowSide") {
-            mConfig.flowSide = std::clamp(parseInt(value, mConfig.flowSide), 96, 240);
-        } else if (key == "adaptiveQuality") {
-            mConfig.adaptiveQuality = parseBool(value, mConfig.adaptiveQuality);
-        } else if (key == "gpuBudget") {
-            mConfig.gpuBudget = std::clamp(parseInt(value, mConfig.gpuBudget), 10, 90);
-        } else if (key == "thermalProtection") {
-            mConfig.thermalProtection = parseBool(value, mConfig.thermalProtection);
-        } else if (key == "thermalHighC") {
-            mConfig.thermalHighC = std::clamp(parseInt(value, mConfig.thermalHighC), 38, 55);
-        } else if (key == "thermalLowC") {
-            mConfig.thermalLowC = std::clamp(parseInt(value, mConfig.thermalLowC), 30, mConfig.thermalHighC - 1);
+        } else if (key == "autoOptimize") {
+            mConfig.autoOptimize = parseBool(value, mConfig.autoOptimize);
         } else {
             return;
         }
@@ -303,6 +256,14 @@ void LeviPackMod::handleConfigChanged(std::string_view moduleId, std::string_vie
     }
 
     applyFrameGenerationConfig();
+
+    ModConfig snapshot;
+    {
+        std::lock_guard lock(mConfigMutex);
+        snapshot = mConfig;
+    }
+    registerFrameGenerationConfigSchema(
+        snapshot, framegen::deviceProfileSummary(snapshot.multiplier, snapshot.autoOptimize));
 }
 
 void LeviPackMod::applyFrameGenerationConfig() {
@@ -311,10 +272,7 @@ void LeviPackMod::applyFrameGenerationConfig() {
         std::lock_guard lock(mConfigMutex);
         snapshot = mConfig;
     }
-    framegen::configure(snapshot.multiplier, snapshot.flowSide,
-                        snapshot.adaptiveQuality, snapshot.gpuBudget,
-                        snapshot.thermalProtection, snapshot.thermalHighC,
-                        snapshot.thermalLowC);
+    framegen::configure(snapshot.multiplier, snapshot.autoOptimize);
 }
 
 bool LeviPackMod::saveConfigLocked() {
