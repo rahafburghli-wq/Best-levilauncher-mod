@@ -20,7 +20,7 @@ The Mod Menu contains a **Frame Generation** module. It can request output multi
 
 Auto Optimize detects Android manufacturer/model, SoC and graphics properties, RAM, and CPU core count. It selects a conservative starting profile, then uses GPU timing and thermal feedback to adjust the workload. Manual multiplier settings remain available from 2x to 8x.
 
-Important: the underlying MyFG capture/interpolation code is work in progress and its upstream project reports testing on Qualcomm Snapdragon devices. A successful ARM64 build does **not** prove that frame capture, Vulkan import, or overlay presentation works on every MediaTek/Mali phone. Runtime testing on the target device is still required. Disable Frame Generation immediately if the game stutters, crashes, shows a black overlay, or the phone becomes unusually hot.
+**Safety compatibility gate:** upstream MyFG reports that its frame-capture and overlay pipeline is work in progress and has only been tested on Qualcomm Snapdragon devices. UltraFramGen now fails closed: it installs render hooks only when a Qualcomm/Adreno platform is positively detected. On Mali/MediaTek and unknown GPUs, the module is forced off (including previously saved enable settings), and attempts to turn it on are rejected. This is deliberate to prevent the capture hooks from crashing Minecraft. Frame generation remains unavailable on those devices until a compatible backend is validated.
 
 Minimum Android API for the SurfaceControl output layer: 29. Target ABI: arm64-v8a. No root or Zygisk installer is used; Preloader loads the native mod in the Minecraft process.
 

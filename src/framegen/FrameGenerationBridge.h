@@ -9,6 +9,11 @@ namespace ultraframgen::framegen {
 // is a ceiling; the device profile and runtime GPU governor may lower it.
 void configure(int requestedMultiplier, bool autoOptimize);
 
+// True only when a Qualcomm/Adreno platform is positively identified.
+// Unknown and Mali/MediaTek devices are rejected because upstream MyFG
+// reports testing only on Snapdragon hardware.
+bool isSupportedDevice();
+
 // Human-readable device/profile summary for the LeviLauncher mod settings.
 std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize);
 

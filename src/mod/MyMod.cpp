@@ -129,6 +129,13 @@ bool UltraFramGenMod::load() {
 
     mConfig = mConfigFile->value();
     normalizeConfig(mConfig);
+    if (!framegen::isSupportedDevice()) {
+        // A previous install may have persisted Frame Generation as enabled.
+        // Clear it before module registration so old settings cannot start
+        // unsupported render hooks during world entry.
+        mConfig.frameGenerationEnabled = false;
+        self.getLogger().warn("Frame Generation forced off: this device's GPU/SoC is not in the upstream-tested Qualcomm/Adreno set");
+    }
     mConfigFile->value() = mConfig;
     if (!mConfigFile->save()) {
         self.getLogger().warn("Could not persist normalized UltraFramGen settings");
@@ -150,11 +157,14 @@ bool UltraFramGenMod::enable() {
         snapshot = mConfig;
     }
 
+    const bool deviceSupported = framegen::isSupportedDevice();
     const bool registered = pl::modmenu::ModuleBuilder(
         std::string(kFrameGenerationModuleId), "Frame Generation")
         .modId(self.getId())
-        .description("Frame interpolation with automatic phone detection, adaptive GPU workload and thermal protection. Up to 8x can be requested, subject to the display and hardware.")
-        .defaultEnabled(snapshot.frameGenerationEnabled)
+        .description(deviceSupported
+            ? "Frame interpolation with automatic phone detection, adaptive GPU workload and thermal protection. Up to 8x can be requested, subject to the display and hardware."
+            : "Disabled for safety on this device. The embedded capture pipeline is only reported as tested on Qualcomm Snapdragon/Adreno; game-render hooks are blocked.")
+        .defaultEnabled(snapshot.frameGenerationEnabled && deviceSupported)
         .config("autoOptimize", "Auto Optimize", pl::modmenu::ConfigType::Toggle,
                 snapshot.autoOptimize ? "true" : "false")
         .config("multiplier", "Maximum Multiplier", pl::modmenu::ConfigType::SliderInt,
@@ -213,6 +223,11 @@ void UltraFramGenMod::onConfigChanged(std::string_view moduleId, std::string_vie
 void UltraFramGenMod::handleFrameGenerationToggle(std::string_view moduleId, bool enabled) {
     if (moduleId != kFrameGenerationModuleId)
         return;
+
+    if (enabled && !framegen::isSupportedDevice()) {
+        enabled = false;
+        getSelf().getLogger().warn("Frame Generation enable request rejected: unsupported or unverified GPU/SoC; Minecraft rendering hooks remain disabled");
+    }
 
     {
         std::lock_guard lock(mConfigMutex);

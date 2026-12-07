@@ -35,6 +35,7 @@ struct DeviceProfile {
     int thermalLowC = 39;
     std::string tier = "Conservative";
     bool lowPowerGpu = false;
+    bool upstreamTestedPlatform = false;
 };
 
 std::string readProperty(const char* key) {
@@ -84,7 +85,13 @@ DeviceProfile detectDeviceProfile() {
 
     const std::string gpuAndSoc = profile.graphics + " " + profile.soc + " " +
                                   firstProperty({"ro.hardware", "ro.board.platform"});
-    profile.lowPowerGpu = containsAny(gpuAndSoc, {"mali-g31", "mali g31", "mali-g51", "mali g51", "mali-g52", "mali g52", "mali-g57", "mali g57", "helio g99", "helio g96", "helio g88", "helio g85", "mt6789"});
+    profile.lowPowerGpu = containsAny(gpuAndSoc, {"mali-g31", "mali g31", "mali-g51", "mali g51", "mali-g52", "mali g52", "mali-g57", "mali g57", "helio g99", "helio g96", "helio g88", "helio g85", "mt6789", "mediatek", "mtk"});
+    // Upstream MyFG explicitly reports that it has only been tested on
+    // Qualcomm Snapdragon devices. Treat anything else (including unknown
+    // GPU/SoC strings) as unsupported and never install render hooks.
+    profile.upstreamTestedPlatform =
+        containsAny(gpuAndSoc, {"adreno", "qualcomm", "qcom", "snapdragon"}) &&
+        !containsAny(gpuAndSoc, {"mali", "mediatek", "mtk", "helio"});
 
     // Initial profile selection is intentionally conservative. The embedded
     // GPU-time governor then raises quality only after sustained headroom and
@@ -154,6 +161,10 @@ const DeviceProfile& deviceProfile() {
 }
 
 void startPipelineOnce() {
+    if (!deviceProfile().upstreamTestedPlatform) {
+        LOGW("Frame Generation hooks blocked: device is not a detected Qualcomm/Adreno platform");
+        return;
+    }
     if (g_started.exchange(true))
         return;
 
@@ -227,11 +238,15 @@ void configure(int requestedMultiplier, bool autoOptimize) {
     g_cfg.panel_anchor = 0;
     g_cfg.display_fps = 0;
     g_cfg.auto_rate = 1;
-    g_cfg.hook_surface = 1;
-    g_cfg.hook_egl = 1;
-    g_cfg.hook_anw = 1;
-    g_cfg.hook_swap = 1;
-    g_cfg.hook_present = 1;
+    // Do not touch the game's render path on unverified vendors. The
+    // upstream capture/injection pipeline is documented as Snapdragon-tested
+    // only; this project must fail closed on Mali/MediaTek and unknown GPUs.
+    const int hooksAllowed = profile.upstreamTestedPlatform ? 1 : 0;
+    g_cfg.hook_surface = hooksAllowed;
+    g_cfg.hook_egl = hooksAllowed;
+    g_cfg.hook_anw = hooksAllowed;
+    g_cfg.hook_swap = hooksAllowed;
+    g_cfg.hook_present = hooksAllowed;
     g_cfg.hook_vk = 0;
     g_cfg.fallback_ms = 10000;
     g_cfg.hdr = 0;
@@ -248,6 +263,10 @@ void configure(int requestedMultiplier, bool autoOptimize) {
          profile.manufacturer.c_str(), profile.model.c_str(),
          static_cast<unsigned long long>(profile.ramMb), profile.cpuCores,
          selected, requested, g_cfg.flow_side, g_cfg.gpu_budget);
+}
+
+bool isSupportedDevice() {
+    return deviceProfile().upstreamTestedPlatform;
 }
 
 std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
@@ -267,6 +286,9 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
     if (!profile.graphics.empty()) device += " · Graphics: " + profile.graphics;
 
     std::string summary = "Detected: " + device + ". Profile: " + profile.tier + ". ";
+    if (!profile.upstreamTestedPlatform) {
+        summary += "Frame Generation is blocked for safety: the embedded capture pipeline is only reported as tested on Qualcomm Snapdragon/Adreno. No game-render hooks will be installed on this device. ";
+    }
     if (autoOptimize) {
         summary += "Auto Optimize is ON: starts at up to " + std::to_string(selected) +
                    "x (your selected ceiling is " + std::to_string(requested) +
@@ -279,6 +301,11 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
 }
 
 void setEnabled(bool enabled) {
+    if (enabled && !deviceProfile().upstreamTestedPlatform) {
+        g_cfg.enable = 0;
+        LOGW("Frame Generation request rejected: unsupported or unverified GPU/SoC; render hooks remain disabled");
+        return;
+    }
     g_cfg.enable = enabled ? 1 : 0;
     if (enabled) {
         startPipelineOnce();
