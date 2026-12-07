@@ -102,6 +102,61 @@ if(NOT myfg_upstream_POPULATED)
 endif()
 set(MYFG_SOURCE_DIR "${myfg_upstream_SOURCE_DIR}")
 
+# Apply the small lifecycle fix locally to the pinned upstream pipeline. The
+# generation switch is checked on every housekeeping pass (about 100 ms), not
+# behind the one-second thermal/statistics timer, so turning Frame Generation
+# off clears queued generated frames and hides the overlay promptly.
+file(READ "${MYFG_SOURCE_DIR}/src/pipeline.cpp" _myfg_pipeline_source)
+string(FIND "${_myfg_pipeline_source}" "LeviPack: handle enable switches on every housekeeping pass" _myfg_disable_patch_marker)
+if(_myfg_disable_patch_marker EQUAL -1)
+    set(_myfg_old_gate [=[
+        if (n - last_check_ < 1000000000LL) return;
+        last_check_ = n;
+        // B: пейсинг выключили на ходу — надбавка выбора таймлайна больше не действует
+        if (!g_cfg.pacing && pace_guard_ns_.load(std::memory_order_relaxed) != 0)
+            pace_guard_ns_.store(0, std::memory_order_relaxed);
+        thermalTick(n);                          // замер батареи — свой темп (раз в 2 с)
+        const bool en = g_cfg.enable != 0;
+]=])
+    set(_myfg_new_gate [=[
+        // LeviPack: handle enable switches on every housekeeping pass.
+        if (!g_cfg.pacing && pace_guard_ns_.load(std::memory_order_relaxed) != 0)
+            pace_guard_ns_.store(0, std::memory_order_relaxed);
+        const bool en = g_cfg.enable != 0;
+]=])
+    string(FIND "${_myfg_pipeline_source}" "${_myfg_old_gate}" _myfg_old_gate_pos)
+    if(_myfg_old_gate_pos EQUAL -1)
+        message(FATAL_ERROR "Could not apply the Frame Generation immediate-disable fix to MyFG pipeline.cpp")
+    endif()
+    string(REPLACE "${_myfg_old_gate}" "${_myfg_new_gate}" _myfg_pipeline_source "${_myfg_pipeline_source}")
+
+    set(_myfg_old_pause [=[
+        if (!en) {
+            anchor_run_.store(false);
+            hud::stop();
+            return;
+        }
+        ensureSurfaceControl();
+]=])
+    set(_myfg_new_pause [=[
+        if (!en) {
+            anchor_run_.store(false);
+            hud::stop();
+            return;
+        }
+        if (n - last_check_ < 1000000000LL) return;
+        last_check_ = n;
+        thermalTick(n);                          // thermal sampling stays on the one-second tick
+        ensureSurfaceControl();
+]=])
+    string(FIND "${_myfg_pipeline_source}" "${_myfg_old_pause}" _myfg_old_pause_pos)
+    if(_myfg_old_pause_pos EQUAL -1)
+        message(FATAL_ERROR "Could not move the MyFG one-second timer below the disable transition")
+    endif()
+    string(REPLACE "${_myfg_old_pause}" "${_myfg_new_pause}" _myfg_pipeline_source "${_myfg_pipeline_source}")
+    file(WRITE "${MYFG_SOURCE_DIR}/src/pipeline.cpp" "${_myfg_pipeline_source}")
+endif()
+
 # Match the upstream Dobby revision used by MyFG.
 set(DOBBY_GENERATE_SHARED OFF CACHE BOOL "" FORCE)
 set(DOBBY_DEBUG OFF CACHE BOOL "" FORCE)
