@@ -38,7 +38,7 @@ bool parseBool(std::string_view value, bool fallback) {
 }
 
 void normalizeConfig(ModConfig &config) {
-    config.version = 3;
+    config.version = 4;
     config.multiplier = std::clamp(config.multiplier, 2, 8);
     config.flowSide = std::clamp(config.flowSide, 96, 240);
     config.gpuBudget = std::clamp(config.gpuBudget, 10, 90);
@@ -129,6 +129,13 @@ bool UltraFramGenMod::load() {
 
     mConfig = mConfigFile->value();
     normalizeConfig(mConfig);
+
+    // Experimental render hooks must never be restored automatically after
+    // an app restart or a package update. Require a deliberate in-game toggle.
+    if (mConfig.frameGenerationEnabled) {
+        mConfig.frameGenerationEnabled = false;
+        self.getLogger().warn("Frame Generation reset to OFF at startup; enable it manually only when testing");
+    }
     if (!framegen::isDeviceCandidate()) {
         // A previous install may have persisted Frame Generation as enabled.
         // Clear it before module registration so old settings cannot start
@@ -164,7 +171,7 @@ bool UltraFramGenMod::enable() {
         .description(deviceCandidate
             ? "Frame interpolation with automatic device detection. On Mali-G57, Vulkan/WFG/AHardwareBuffer are tested before capture hooks are installed and the first build is limited to 2x."
             : "No compatible frame-generation backend was detected for this GPU/SoC; renderer hooks will remain disabled.")
-        .defaultEnabled(snapshot.frameGenerationEnabled && deviceCandidate)
+        .defaultEnabled(false)
         .config("autoOptimize", "Auto Optimize", pl::modmenu::ConfigType::Toggle,
                 snapshot.autoOptimize ? "true" : "false")
         .config("multiplier", "Maximum Multiplier", pl::modmenu::ConfigType::SliderInt,
