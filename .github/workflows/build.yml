@@ -26,7 +26,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-28" "ndk;28.2.13676358"
+          sdkmanager "platforms;android-29" "ndk;28.2.13676358"
           sudo apt-get update
           sudo apt-get install -y ninja-build
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
