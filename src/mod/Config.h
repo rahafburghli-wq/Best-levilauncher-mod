@@ -7,8 +7,9 @@
 namespace levipack {
 
 struct ModConfig {
-    int version = 2;
+    int version = 3;
     bool frameGenerationEnabled = false;
+    bool autoOptimize = true;
     int multiplier = 8;
     int flowSide = 128;
     bool adaptiveQuality = true;
