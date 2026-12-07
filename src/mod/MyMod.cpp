@@ -186,6 +186,8 @@ bool UltraFramGenMod::enable() {
     }
 
     mModuleRegistered = true;
+    // Reset LeviLauncher's independently persisted Mod Menu toggle as well.
+    pl::modmenu::setModuleEnabled(kFrameGenerationModuleId, false);
     if (!registerFrameGenerationConfigSchema(snapshot, framegen::deviceProfileSummary(snapshot.multiplier, snapshot.autoOptimize))) {
         self.getLogger().warn("Could not register the 2x-8x choice controls; using the integer slider fallback");
     }
