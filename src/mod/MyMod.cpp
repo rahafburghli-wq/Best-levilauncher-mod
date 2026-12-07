@@ -10,6 +10,7 @@
 
 #include <pl/Mod.hpp>
 #include <pl/ModMenu.hpp>
+#include <pl/ModMenuConfig.hpp>
 
 namespace levipack {
 namespace {
@@ -43,6 +44,83 @@ void normalizeConfig(ModConfig &config) {
     config.gpuBudget = std::clamp(config.gpuBudget, 10, 90);
     config.thermalHighC = std::clamp(config.thermalHighC, 38, 55);
     config.thermalLowC = std::clamp(config.thermalLowC, 30, config.thermalHighC - 1);
+}
+
+
+bool registerFrameGenerationConfigSchema(const ModConfig &config) {
+    using namespace pl::modmenu;
+
+    ConfigSchemaBuilder schema;
+    schema.category("frame-generation", "Frame Generation")
+          .defaultCategory("frame-generation");
+
+    ConfigNodeV2 multiplier;
+    multiplier.id = "multiplier";
+    multiplier.key = "multiplier";
+    multiplier.category = "frame-generation";
+    multiplier.title = "Frame Multiplier";
+    multiplier.description = "Choose the generated output multiplier. The display refresh rate and GPU capacity still limit the actual output.";
+    multiplier.type = ConfigControlTypeV2::Choice;
+    multiplier.choiceStyle = ConfigChoiceStyleV2::Chips;
+    multiplier.defaultValue = std::to_string(config.multiplier);
+    multiplier.currentValue = std::to_string(config.multiplier);
+    multiplier.hasCurrentValue = true;
+    for (int value = 2; value <= 8; ++value) {
+        ConfigOptionV2 option;
+        option.value = std::to_string(value);
+        option.label = option.value + "x";
+        multiplier.options.push_back(std::move(option));
+    }
+    schema.node(std::move(multiplier));
+
+    const auto addNode = [&schema](std::string key, std::string title,
+                                   std::string description, ConfigControlTypeV2 type,
+                                   std::string value, std::string minValue = {},
+                                   std::string maxValue = {}, std::string step = {},
+                                   std::string unit = {}) {
+        ConfigNodeV2 node;
+        node.id = key;
+        node.key = std::move(key);
+        node.category = "frame-generation";
+        node.title = std::move(title);
+        node.description = std::move(description);
+        node.type = type;
+        node.defaultValue = value;
+        node.currentValue = std::move(value);
+        node.hasCurrentValue = true;
+        node.minValue = std::move(minValue);
+        node.maxValue = std::move(maxValue);
+        node.step = std::move(step);
+        node.unit = std::move(unit);
+        schema.node(std::move(node));
+    };
+
+    addNode("flowSide", "Optical Flow Resolution",
+            "Lower values reduce interpolation GPU work.",
+            ConfigControlTypeV2::SliderInt, std::to_string(config.flowSide),
+            "96", "240", "1", "px");
+    addNode("adaptiveQuality", "Adaptive Quality",
+            "Automatically lower interpolation work when the GPU is busy.",
+            ConfigControlTypeV2::Toggle,
+            config.adaptiveQuality ? "true" : "false");
+    addNode("gpuBudget", "GPU Budget",
+            "Target maximum share of the source frame interval used by interpolation.",
+            ConfigControlTypeV2::SliderInt, std::to_string(config.gpuBudget),
+            "10", "90", "1", "%");
+    addNode("thermalProtection", "Thermal Protection",
+            "Reduce or pause generated frames when the phone gets too hot.",
+            ConfigControlTypeV2::Toggle,
+            config.thermalProtection ? "true" : "false");
+    addNode("thermalHighC", "Thermal Limit",
+            "Temperature at which frame generation is reduced.",
+            ConfigControlTypeV2::SliderInt, std::to_string(config.thermalHighC),
+            "38", "55", "1", "°C");
+    addNode("thermalLowC", "Thermal Resume",
+            "Temperature below which full generation can resume.",
+            ConfigControlTypeV2::SliderInt, std::to_string(config.thermalLowC),
+            "30", std::to_string(config.thermalHighC - 1), "1", "°C");
+
+    return pl::modmenu::setConfigSchemaJson(kFrameGenerationModuleId, schema.toJson());
 }
 
 } // namespace
@@ -131,6 +209,9 @@ bool LeviPackMod::enable() {
     }
 
     mModuleRegistered = true;
+    if (!registerFrameGenerationConfigSchema(snapshot)) {
+        self.getLogger().warn("Could not register the 2x-8x choice controls; using the integer slider fallback");
+    }
     applyFrameGenerationConfig();
 
     if (snapshot.frameGenerationEnabled) {
