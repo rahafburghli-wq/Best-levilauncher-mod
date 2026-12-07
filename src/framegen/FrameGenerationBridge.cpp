@@ -23,7 +23,10 @@
 
 namespace {
 
-std::atomic<bool> g_started{false};
+std::mutex g_pipelineStartMutex;
+uint64_t g_startGeneration = 0;
+bool g_startInProgress = false;
+bool g_captureHooksReady = false;
 std::mutex g_maliProbeMutex;
 int g_maliProbeState = 0; // 0=not run, 1=passed, -1=failed
 std::string g_maliProbeMessage = "Mali-G57 backend has not been checked yet";
@@ -272,11 +275,8 @@ void applyMaliSafeCaptureProfile() {
     g_cfg.hook_bbq = 0;
     g_cfg.elect_blast = 0;
     g_cfg.queue_prio = 0;
-    g_cfg.max_gen = 1;
-    g_cfg.multiplier = 2;
-    g_cfg.flow_side = 96;
-    g_cfg.adaptive = 1;
-    g_cfg.gpu_budget = 12;
+    // The selected multiplier and workload budget are set by configure().
+    // Keep this function limited to the capture hooks that are safe for Mali.
     g_cfg.hook_delay_ms = 250;
     g_cfg.hdr = 0;
 }
@@ -291,31 +291,53 @@ bool startPipelineOnce() {
         return false;
     }
 
-    if (g_started.exchange(true))
-        return true;
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
+        if (g_captureHooksReady || g_startInProgress)
+            return true;
+        g_startInProgress = true;
+        generation = ++g_startGeneration;
+    }
 
-    LOGI("Frame Generation: hooks starting; multiplier=x%d, flow=%d, adaptive=%d, budget=%d%%",
-         g_cfg.multiplier, g_cfg.flow_side, g_cfg.adaptive, g_cfg.gpu_budget);
+    LOGI("Frame Generation: hooks starting; multiplier=x%d, max-generated=%d, flow=%d, adaptive=%d, budget=%d%%",
+         g_cfg.multiplier, g_cfg.max_gen, g_cfg.flow_side, g_cfg.adaptive, g_cfg.gpu_budget);
 
-    // Keep SurfaceControl capture disabled on the experimental Mali path.
-    if (!profile.maliG57Candidate && g_cfg.hook_delay_ms <= 0 && capture::installSc())
-        LOGD("SurfaceControl source hooks installed");
-
-    std::thread([] {
+    std::thread([generation] {
         std::this_thread::sleep_for(
             std::chrono::milliseconds(50 + g_cfg.hook_delay_ms));
 
-        // Retry only the configured capture path. Mali mode intentionally has
-        // no EGL/Vulkan-present/SurfaceControl fallback hooks.
+        // A disabled module must never install hooks later in the background.
         for (int attempt = 0; attempt < 400; ++attempt) {
-            if (hooks::tryInstall()) {
-                LOGI("Frame Generation capture hooks are ready");
-                return;
+            bool installed = false;
+            {
+                // Serialize the last enabled-state check and the hook attempt
+                // with setEnabled(false), closing the toggle/install race.
+                std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
+                if (generation != g_startGeneration || !g_cfg.enable) {
+                    if (generation == g_startGeneration)
+                        g_startInProgress = false;
+                    LOGI("Frame Generation hook installation cancelled while disabled");
+                    return;
+                }
+
+                installed = hooks::tryInstall();
+                if (installed && generation == g_startGeneration) {
+                    g_captureHooksReady = true;
+                    g_startInProgress = false;
+                    LOGI("Frame Generation capture hooks are ready");
+                }
             }
+            if (installed) return;
             usleep(attempt < 100 ? 100 * 1000 : 500 * 1000);
         }
 
-        LOGW("Frame Generation capture hooks could not be installed; Minecraft rendering remains unmodified");
+        {
+            std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
+            if (generation == g_startGeneration)
+                g_startInProgress = false;
+        }
+        LOGW("Frame Generation capture hooks could not be installed; Minecraft rendering remains unmodified. Toggle Frame Generation off and on to retry.");
     }).detach();
     return true;
 }
@@ -339,17 +361,21 @@ void configure(int requestedMultiplier, bool autoOptimize) {
     const int selected = autoOptimize
         ? std::min(requested, profile.recommendedMultiplier)
         : requested;
-    const int runtimeMultiplier = profile.maliG57Candidate ? 2 : selected;
+    const int runtimeMultiplier = selected;
 
-    // These are runtime-selected defaults, not user-facing tuning knobs.
-    // Auto Optimize keeps the device-specific working resolution and GPU
-    // budget; the MyFG governor observes Vulkan GPU timestamps and adjusts
-    // flow resolution / generated-frame count when the game load changes.
+    // max_gen is the actual per-source-frame generation cap (0..7), while
+    // multiplier is the requested output factor (2x..8x). Keep them aligned:
+    // an 8x request needs up to seven generated frames. Adaptive control can
+    // still reduce this at runtime when the GPU or thermal budget is exceeded.
     g_cfg.multiplier = runtimeMultiplier;
-    g_cfg.max_gen = profile.maliG57Candidate ? 1 : 7;
-    g_cfg.flow_side = profile.maliG57Candidate ? 96 : (autoOptimize ? profile.flowSide : 128);
+    g_cfg.max_gen = runtimeMultiplier - 1;
+    g_cfg.flow_side = profile.maliG57Candidate
+        ? 96
+        : (autoOptimize ? profile.flowSide : 128);
     g_cfg.adaptive = (profile.maliG57Candidate || autoOptimize) ? 1 : 0;
-    g_cfg.gpu_budget = profile.maliG57Candidate ? 12 : (autoOptimize ? profile.gpuBudget : 30);
+    g_cfg.gpu_budget = profile.maliG57Candidate
+        ? (autoOptimize ? 12 : 18)
+        : (autoOptimize ? profile.gpuBudget : 30);
 
     // Thermal protection stays enabled in both modes to avoid runaway heat.
     g_cfg.thermal = 1;
@@ -419,7 +445,9 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
     std::string summary = "Detected: " + device + ". Profile: " + profile.tier + ". ";
     if (profile.maliG57Candidate) {
         std::lock_guard<std::mutex> lock(g_maliProbeMutex);
-        summary += g_maliProbeMessage + " The experimental Mali profile is capped at 2x with a 96-pixel flow side and a low GPU budget.";
+        summary += g_maliProbeMessage + " Auto Optimize conservatively starts at up to " +
+                   std::to_string(selected) +
+                   "x; with Auto Optimize off, your requested ceiling up to 8x is passed to the runtime governor. Mali capture remains experimental.";
     } else if (profile.upstreamTestedPlatform) {
         summary += "Qualcomm/Adreno backend detected. ";
     } else {
@@ -438,7 +466,14 @@ std::string deviceProfileSummary(int requestedMultiplier, bool autoOptimize) {
 
 bool setEnabled(bool enabled) {
     if (!enabled) {
-        g_cfg.enable = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
+            g_cfg.enable = 0;
+            if (!g_captureHooksReady) {
+                ++g_startGeneration;
+                g_startInProgress = false;
+            }
+        }
         LOGI("Frame Generation paused");
         return true;
     }
@@ -454,9 +489,11 @@ bool setEnabled(bool enabled) {
         return false;
     }
 
-    // Do not enable the pipeline until the Vulkan/WFG preflight has completed
-    // and the selected capture path is ready to start.
-    g_cfg.enable = 1;
+    // Do not enable the pipeline until the Vulkan/WFG preflight has completed.
+    {
+        std::lock_guard<std::mutex> lock(g_pipelineStartMutex);
+        g_cfg.enable = 1;
+    }
     LOGI("Frame Generation enabled");
     return true;
 }
